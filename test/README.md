@@ -8,6 +8,7 @@ Runtime tests live in `*.test.ts` files and run via `deno test` (see `deno.json`
 | --- | --- |
 | `ecs_gameplay_contracts.test.ts` | Happy-path gameplay: capacity, systems, queries, batch transitions, multi-world |
 | `ecs_validation_contracts.test.ts` | Spec rejection and registry consistency |
+| `spec_error_messages.test.ts` | Spec errors name the offending name, property or option and the rule it broke (reserved names, naming pattern, `maxOwners`, schema shape) for components, tags, relations and systems; reason and boolean guard agree |
 | `errors.test.ts` | `isMiskiError` holds for schema, field, prefab, component data, capacity, relation and schedule failures |
 | `system_call_forwarding.test.ts` | System call args: exact arity, rest params, defaults (also before a rest param), return values and promises, `argCount` fixed-arity forwarding and validation, registry lookups ignoring inherited keys |
 | `world_api_conveniences.test.ts` | Soft reads, upserts, `createOrThrow`, iterable `queryList`, `world.frame`, `queryRevision`, `createEcsWorld` spawn, storage and tags |

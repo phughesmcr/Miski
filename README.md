@@ -252,7 +252,21 @@ const Facing = new Component<FacingValue, FacingStorage>({
 });
 ```
 
-Data fields named `entity` or `slot` are reserved for the storage proxy cursor.
+**Names.** Component, tag, relation and system names, and schema property
+names, must match `/^(?![0-9])[a-zA-Z0-9$_]+$/` and be at most 255 characters
+(leading and trailing whitespace is ignored).
+Some names are reserved, and an invalid spec throws a `SpecError` that names
+the offending name and the rule it broke:
+
+- Everywhere: `isTag`, `maxEntities`, `name`, `schema`, `size`,
+  `deleteProperty`, `get`, `set`, `prototype`, and `Object.prototype` member names
+  (`constructor`, `toString`, `valueOf`, `hasOwnProperty`, `__proto__`, ...).
+- Component, tag, relation and system names, and `field.*` properties: also
+  `id`, `$_PARTITION_KEY`, `$_SYSTEM_INIT_KEY` and `$_SYSTEM_DESTROY_KEY`.
+  A typed-array column may be named `id`.
+- Data fields named `entity` or `slot` are reserved for the storage proxy
+  cursor.
+
 New ownership starts every numeric field at zero, including capped components
 and omitted fields in partial payloads. Public data writes require finite
 numbers; direct partition access remains an unchecked escape hatch.

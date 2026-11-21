@@ -1,6 +1,13 @@
 import { isValidName as isValidNamePartitionedBuffer } from "@phughesmcr/partitionedbuffer";
 
-import { INVALID_NAMES, MAX_UINT32, MIN_UINT32 } from "./constants.ts";
+import {
+  INVALID_NAMES,
+  MAX_NAME_LENGTH,
+  MAX_UINT32,
+  MIN_UINT32,
+  PARTITION_RESERVED_NAMES,
+  VALID_NAME_PATTERN,
+} from "./constants.ts";
 import type { TypedArray } from "./types/partitions.ts";
 
 /** @return `true` if the object has the given key */
@@ -42,6 +49,56 @@ export function noop(..._args: unknown[]): void {}
 export function isValidName(name: string): boolean {
   const initial = isValidNamePartitionedBuffer(name);
   return initial && !INVALID_NAMES.includes(name);
+}
+
+/** The longest string {@link describeValue} echoes before truncating it */
+const MAX_DESCRIBED_STRING = 64;
+
+/**
+ * Format a value for an error message. Never throws (symbols, null-prototype objects) and truncates long strings.
+ * @param value - Any value
+ * @returns e.g. `"1abc"`, `0`, `undefined`, `an object`
+ */
+export function describeValue(value: unknown): string {
+  if (typeof value === "string") {
+    return JSON.stringify(value.length > MAX_DESCRIBED_STRING ? `${value.slice(0, MAX_DESCRIBED_STRING)}...` : value);
+  }
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "an array";
+  if (typeof value === "object") return "an object";
+  if (typeof value === "function") return "a function";
+  if (typeof value === "bigint") return `${value}n`;
+  return String(value);
+}
+
+/**
+ * Explain why a name fails validation, naming the rule it broke.
+ *
+ * PartitionedBuffer's `isValidName` (plus `extraReserved`) decides whether the name is valid, exactly as
+ * {@link isValidName} does; this only classifies a rejected name.
+ * @param label - What the name names, e.g. `component name` or `schema property`
+ * @param name - The name to test (any value)
+ * @param extraReserved - Names reserved in this context on top of PartitionedBuffer's set (default: Miski's)
+ * @returns e.g. `schema property "size" is a reserved name (...)`, or `null` if the name is valid
+ */
+export function describeInvalidName(
+  label: string,
+  name: unknown,
+  extraReserved: readonly string[] = INVALID_NAMES,
+): string | null {
+  if (typeof name !== "string") return `${label} must be a string, got ${describeValue(name)}`;
+  if (isValidNamePartitionedBuffer(name) && !extraReserved.includes(name)) return null;
+  const subject = `${label} ${describeValue(name)}`;
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return `${subject} must not be empty`;
+  if (trimmed.length > MAX_NAME_LENGTH) {
+    return `${subject} must be at most ${MAX_NAME_LENGTH} characters, got ${trimmed.length}`;
+  }
+  if (!VALID_NAME_PATTERN.test(trimmed)) return `${subject} must match ${VALID_NAME_PATTERN}`;
+  // Passes the length and pattern rules, so PartitionedBuffer or `extraReserved` reserves it.
+  const reserved = [...PARTITION_RESERVED_NAMES, ...extraReserved].join(", ");
+  return `${subject} is a reserved name (reserved: ${reserved}, and Object.prototype member names such as ` +
+    "constructor and toString)";
 }
 
 /** @returns `true` if `value` is a thenable */

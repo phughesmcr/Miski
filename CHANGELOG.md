@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- An invalid component, tag, relation or system spec throws a `SpecError`
+  that says what is wrong, instead of only `Invalid component specification.`
+  or `Invalid system specification`. The message names the offending name,
+  property or option and the rule it broke, e.g.
+  `Invalid component specification: schema property "size" is a reserved name (reserved: ...)`,
+  `component name "1abc" must match /^(?![0-9])[a-zA-Z0-9$_]+$/` or
+  `maxOwners must be a positive integer no greater than 4294967295, got 0`.
+  What is accepted is unchanged, and the error is still a `SpecError`. The
+  README's Components section now lists the naming rule and the reserved
+  names.
+
 ## 1.0.0-beta.4 — 2026-11-21
 
 - **Breaking:** the `world.components` verbs are renamed to match

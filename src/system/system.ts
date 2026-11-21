@@ -13,7 +13,7 @@ import type {
 import type { SystemBindings } from "@/types/system.ts";
 import type { UntypedQueryComponents } from "@/types/query.ts";
 import type { BorrowedEntityList } from "@/entity/entity.ts";
-import { isObject, isValidName, noop } from "@/utils.ts";
+import { describeInvalidName, describeValue, isObject, noop } from "@/utils.ts";
 
 /**
  * The `argCount` values a system spec may declare. Keyed by {@link SystemArgCount}, so the compiler rejects a key
@@ -88,21 +88,28 @@ function isValidArgCount(argCount: unknown): argCount is SystemArgCount {
 }
 
 /**
- * Test if an object is a valid system specification
- * @internal Not exported from `mod.ts`; the `System` constructor throws `SpecError` for an invalid spec.
+ * Explain why an object is not a valid system specification
+ * @internal Not exported from `mod.ts`; the `System` constructor throws `SpecError` with this reason.
  * @param spec The object to test
- * @returns `true` if the object is a valid system specification, `false` otherwise
+ * @returns the offending option and the rule it broke, or `null` if the spec is valid
  */
-export function isValidSystemSpec(spec: unknown): spec is SystemSpec {
-  if (isObject(spec) === false) return false;
+export function validateSystemSpec(spec: unknown): string | null {
+  if (isObject(spec) === false) return `expected an object, got ${describeValue(spec)}`;
   const { argCount, name, query, callback, destroy, init } = spec;
-  if (typeof name !== "string" || !isValidName(name)) return false;
-  if ((query instanceof Query) === false) return false;
-  if (typeof callback !== "function") return false;
-  if (typeof destroy !== "undefined" && typeof destroy !== "function") return false;
-  if (typeof init !== "undefined" && typeof init !== "function") return false;
-  if (typeof argCount !== "undefined" && !isValidArgCount(argCount)) return false;
-  return true;
+  const nameError = describeInvalidName("system name", name);
+  if (nameError !== null) return nameError;
+  if ((query instanceof Query) === false) return `query must be a Query, got ${describeValue(query)}`;
+  if (typeof callback !== "function") return `callback must be a function, got ${describeValue(callback)}`;
+  if (typeof destroy !== "undefined" && typeof destroy !== "function") {
+    return `destroy must be a function, got ${describeValue(destroy)}`;
+  }
+  if (typeof init !== "undefined" && typeof init !== "function") {
+    return `init must be a function, got ${describeValue(init)}`;
+  }
+  if (typeof argCount !== "undefined" && !isValidArgCount(argCount)) {
+    return `argCount must be an integer from 0 to 4, got ${describeValue(argCount)}`;
+  }
+  return null;
 }
 
 /** Systems are behaviours which affect components. */
@@ -138,12 +145,11 @@ export class System<
    * Systems are the behaviours which affect components.
    *
    * @param spec the system's specification object
-   * @throws {SpecError} If the system specification is invalid
+   * @throws {SpecError} If the system specification is invalid; the message names the offending option
    */
   constructor(spec: SystemSpec<TComponents, TArgs, TReturn>) {
-    if (isValidSystemSpec(spec) === false) {
-      throw new SpecError("Invalid system specification");
-    }
+    const error = validateSystemSpec(spec);
+    if (error !== null) throw new SpecError(`Invalid system specification: ${error}`);
     const { argCount, name, query, callback, destroy = noop, init = noop } = spec;
     this.argCount = argCount;
     this.name = name;

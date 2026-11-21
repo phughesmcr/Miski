@@ -1,6 +1,6 @@
 import { FLOAT16_ARRAY } from "@/constants.ts";
 import { SpecError } from "@/errors.ts";
-import { assertNoTupleColumns, Component, isValidComponentSpec } from "@/component/component.ts";
+import { assertNoTupleColumns, Component, validateComponentSpec } from "@/component/component.ts";
 import type { ComponentSpec, DynamicComponent } from "@/types/component.ts";
 import type { ComponentFieldSpec, ComponentValue, TypedArrayConstructor } from "@/types/partitions.ts";
 import { isPositiveUint32 } from "@/utils.ts";
@@ -177,8 +177,9 @@ function normalizeSchema(input: SchemaComponentMap, tags?: TagMap): NormalizedSc
       compiledProperties.push(Object.freeze({ name: propertyName, tag }));
     }
     const frozenProperties = Object.freeze(properties);
-    if (!isValidComponentSpec({ name: componentName, schema: frozenProperties })) {
-      throw new SpecError("Invalid component specification.");
+    const componentError = validateComponentSpec({ name: componentName, schema: frozenProperties });
+    if (componentError !== null) {
+      throw new SpecError(`Invalid component specification for "${componentName}": ${componentError}`);
     }
     componentMap[componentName] = frozenProperties;
     entries.push(Object.freeze({ name: componentName, properties: Object.freeze(compiledProperties) }));
@@ -191,9 +192,8 @@ function normalizeSchema(input: SchemaComponentMap, tags?: TagMap): NormalizedSc
     if (spec !== true && (!isPositiveUint32(spec.maxOwners) || !Number.isInteger(spec.maxOwners))) {
       throw new SpecError(`Tag "${tagName}" maxOwners must be a positive integer.`);
     }
-    if (!isValidComponentSpec({ name: tagName })) {
-      throw new SpecError("Invalid component specification.");
-    }
+    const tagError = validateComponentSpec({ name: tagName }, "tag");
+    if (tagError !== null) throw new SpecError(`Invalid component specification: ${tagError}`);
     tagMap[tagName] = spec === true ? true : Object.freeze({ maxOwners: spec.maxOwners });
     const entry: CompiledComponentEntry = spec === true ?
       { name: tagName, properties: Object.freeze([]), isTag: true } :

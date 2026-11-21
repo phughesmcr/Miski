@@ -1,4 +1,4 @@
-import { assertNoTupleColumns, Component, isValidComponentSpec } from "@/component/component.ts";
+import { assertNoTupleColumns, Component, validateComponentSpec } from "@/component/component.ts";
 import { SpecError } from "@/errors.ts";
 import { isFieldDescriptor } from "@/schema/field.ts";
 import type { SchemaOrNull, TypedArrayConstructor } from "@/types/partitions.ts";
@@ -75,9 +75,8 @@ function validateRelationSpec(spec: unknown): asserts spec is RelationSpec {
   const s = spec as RelationSpec;
   assertNoTupleColumns(`relation "${String(s.name)}"`, s.schema);
   // Reuse the component rules for the name and the data columns (supported arrays, reserved fields).
-  if (!isValidComponentSpec({ name: s.name, schema: s.schema ?? null })) {
-    throw invalid("name or schema is not valid for a component.");
-  }
+  const componentError = validateComponentSpec({ name: s.name, schema: s.schema ?? null }, "relation");
+  if (componentError !== null) throw invalid(componentError);
   if (s.schema) {
     for (const key of Object.keys(s.schema)) {
       if (isFieldDescriptor((s.schema as Record<string, unknown>)[key])) {

@@ -70,6 +70,33 @@ export const INVALID_NAMES: string[] = [
 
 /**
  * @internal
+ * The names PartitionedBuffer reserves, besides the `Object.prototype` member names (`constructor`, `toString`,
+ * `__proto__`, ...). It does not export its own list, so this copy is for error messages only: PartitionedBuffer's
+ * `isValidName` still decides what is rejected.
+ */
+export const PARTITION_RESERVED_NAMES: readonly string[] = [
+  "isTag",
+  "maxEntities",
+  "name",
+  "schema",
+  "size",
+  "deleteProperty",
+  "get",
+  "set",
+  "prototype",
+];
+
+/**
+ * @internal
+ * The pattern a component, system or schema property name must match (PartitionedBuffer's naming rule).
+ */
+export const VALID_NAME_PATTERN: RegExp = /^(?![0-9])[a-zA-Z0-9$_]+$/;
+
+/** @internal The longest valid name, in characters, after trimming. */
+export const MAX_NAME_LENGTH: number = 255;
+
+/**
+ * @internal
  * The runtime's `Float16Array`, or `undefined` where it has none (older browsers, Electron and Node builds).
  * Only `f16` columns need it, so reference it through this constant: a bare `Float16Array` at module scope
  * throws a `ReferenceError` on import there and takes the whole library down with it.

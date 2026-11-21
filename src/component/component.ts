@@ -1,5 +1,5 @@
-import { isValidName as isValidPartitionName, Partition, type PartitionSpec } from "@phughesmcr/partitionedbuffer";
-import { $_COMPONENT_ID_KEY, $_PARTITION_KEY, FLOAT16_ARRAY } from "@/constants.ts";
+import { Partition, type PartitionSpec } from "@phughesmcr/partitionedbuffer";
+import { $_COMPONENT_ID_KEY, $_PARTITION_KEY, FLOAT16_ARRAY, MAX_UINT32 } from "@/constants.ts";
 import type {
   ComponentConstructor,
   ComponentPrivateMethods,
@@ -9,7 +9,7 @@ import type {
 import { fieldStorageConstructor, isFieldDescriptor } from "@/schema/field.ts";
 import type { FieldSchema, SchemaOrNull } from "@/types/partitions.ts";
 import { SpecError } from "@/errors.ts";
-import { isPositiveUint32, isValidName } from "@/utils.ts";
+import { describeInvalidName, describeValue, isPositiveUint32 } from "@/utils.ts";
 
 type ComponentSpecRuntime<TStorage extends SchemaOrNull> = {
   name: string;
@@ -59,13 +59,8 @@ export function isSupportedColumnConstructor(constructor: unknown): boolean {
 
 /** What one walk over a declared schema finds; see {@link analyzeSchema}. */
 type SchemaAnalysis = {
-  /**
-   * `true` when the schema is a non-empty object whose entries are well-named typed-array constructors or
-   * `field.*` descriptors. A well-formed schema can still be invalid through {@link unsupportedKey}.
-   */
-  readonly wellFormed: boolean;
-  /** The first column whose typed-array constructor Miski does not support (e.g. BigInt64Array), if any. */
-  readonly unsupportedKey: string | undefined;
+  /** Why the schema is invalid for a component, naming the offending property and rule, or `null` if it is valid. */
+  readonly error: string | null;
   /**
    * The schema handed to the partitioned buffer: the declared schema when it has no `field.*` entries; otherwise the
    * numeric columns plus the typed column backing each lowered field (bool / enum / entity), in declaration order,
@@ -74,18 +69,31 @@ type SchemaAnalysis = {
   readonly physical: unknown;
 };
 
-const MALFORMED_SCHEMA: SchemaAnalysis = { wellFormed: false, unsupportedKey: undefined, physical: null };
+/** Schema property names the storage proxy uses for its cursor. */
+const CURSOR_NAMES: readonly string[] = ["entity", "slot"];
+
+/** Numeric column names follow PartitionedBuffer's reserved set alone (no Miski extras). */
+const NO_EXTRA_RESERVED: readonly string[] = [];
+
+function malformed(error: string): SchemaAnalysis {
+  return { error, physical: null };
+}
 
 /**
  * Validate a declared schema and build its physical schema in one walk over its entries.
  * Numeric column names follow PartitionedBuffer's naming rule, `field.*` names Miski's stricter one.
+ * Rule precedence: the first malformed property, then the first unsupported typed array, then a cursor name.
  * @param schema - The declared schema (any value)
  */
 function analyzeSchema(schema: unknown): SchemaAnalysis {
-  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return MALFORMED_SCHEMA;
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
+    return malformed(
+      `schema must be an object of typed-array constructors and field.* descriptors, got ${describeValue(schema)}`,
+    );
+  }
   const declared = schema as Record<string, unknown>;
   const keys = Object.keys(declared);
-  if (keys.length === 0) return MALFORMED_SCHEMA;
+  if (keys.length === 0) return malformed("schema must declare at least one property; omit it for a tag component");
   const physical: Record<string, unknown> = {};
   let physicalCount = 0;
   let hasFields = false;
@@ -94,46 +102,70 @@ function analyzeSchema(schema: unknown): SchemaAnalysis {
     const key = keys[i]!;
     const property = declared[key];
     if (isFieldDescriptor(property)) {
-      if (!isValidName(key)) return MALFORMED_SCHEMA;
+      const nameError = describeInvalidName("schema property", key);
+      if (nameError !== null) return malformed(nameError);
       hasFields = true;
       const Ctor = fieldStorageConstructor(property);
       if (Ctor === null) continue;
       physical[key] = Ctor;
     } else {
+      const nameError = describeInvalidName("schema property", key, NO_EXTRA_RESERVED);
+      if (nameError !== null) return malformed(nameError);
       // A typed-array constructor owns `BYTES_PER_ELEMENT`; Miski supports only the number-valued ones.
-      if (
-        !isValidPartitionName(key) || typeof property !== "function" || !Object.hasOwn(property, "BYTES_PER_ELEMENT")
-      ) {
-        return MALFORMED_SCHEMA;
+      if (typeof property !== "function" || !Object.hasOwn(property, "BYTES_PER_ELEMENT")) {
+        return malformed(
+          `schema property ${describeValue(key)} must be a typed-array constructor or a field.* descriptor, ` +
+            `got ${describeValue(property)}`,
+        );
       }
       if (!isSupportedColumnConstructor(property)) unsupportedKey ??= key;
       physical[key] = property;
     }
     physicalCount++;
   }
-  return {
-    wellFormed: true,
-    unsupportedKey,
-    physical: !hasFields ? schema : physicalCount === 0 ? null : physical,
-  };
-}
-
-/** `true` if `spec` is an object with a valid name and owner cap; its schema is checked separately. */
-function hasValidSpecHeader(spec: unknown): boolean {
-  if (!spec || typeof spec !== "object") return false;
-  const s = spec as ComponentSpecRuntime<SchemaOrNull>;
-  return isValidName(s.name) && (s.maxOwners == null || isPositiveUint32(s.maxOwners));
+  if (unsupportedKey !== undefined) {
+    return malformed(
+      `column "${unsupportedKey}" must use a number-valued typed array ` +
+        "(Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, " +
+        "Float16Array, Float32Array, Float64Array)",
+    );
+  }
+  for (const name of CURSOR_NAMES) {
+    if (Object.hasOwn(schema, name)) {
+      return malformed(`schema property "${name}" is reserved for the storage proxy cursor (entity, slot)`);
+    }
+  }
+  return { error: null, physical: !hasFields ? schema : physicalCount === 0 ? null : physical };
 }
 
 /**
- * `true` if an analyzed, truthy `spec.schema` is valid for a component.
- * @param schema - The declared schema
- * @param analysis - {@link analyzeSchema} of `schema`
+ * Explain why a spec's name or owner cap is invalid; its schema is checked separately.
+ * @param spec - The spec (any value)
+ * @param kind - What the spec defines, for the message: `component`, `relation`, `tag`
+ * @returns the reason, or `null` if the name and owner cap are valid
  */
-function isValidAnalyzedSchema(schema: object, analysis: SchemaAnalysis): boolean {
-  if (!analysis.wellFormed || analysis.unsupportedKey !== undefined) return false;
-  // Proxy cursor names cannot also be numeric storage columns.
-  return !Object.hasOwn(schema, "entity") && !Object.hasOwn(schema, "slot");
+function describeSpecHeaderError(spec: unknown, kind: string): string | null {
+  if (!spec || typeof spec !== "object") return `expected an object, got ${describeValue(spec)}`;
+  const s = spec as ComponentSpecRuntime<SchemaOrNull>;
+  const nameError = describeInvalidName(`${kind} name`, s.name);
+  if (nameError !== null) return nameError;
+  if (s.maxOwners != null && !isPositiveUint32(s.maxOwners)) {
+    return `maxOwners must be a positive integer no greater than ${MAX_UINT32}, got ${describeValue(s.maxOwners)}`;
+  }
+  return null;
+}
+
+/**
+ * Explain why a component specification is invalid.
+ * @param spec - The component's specification (any value)
+ * @param kind - What the spec defines, for the message (default `component`)
+ * @returns the offending name, key or option and the rule it broke, or `null` if the spec is valid
+ */
+export function validateComponentSpec(spec: unknown, kind = "component"): string | null {
+  const headerError = describeSpecHeaderError(spec, kind);
+  if (headerError !== null) return headerError;
+  const schema = (spec as ComponentSpecRuntime<SchemaOrNull>).schema;
+  return schema ? analyzeSchema(schema).error : null;
 }
 
 /**
@@ -145,9 +177,7 @@ export function isValidComponentSpec<
   TValue extends SchemaOrNull,
   TStorage extends SchemaOrNull = TValue,
 >(spec: unknown): spec is ComponentSpec<TValue, TStorage> {
-  if (!hasValidSpecHeader(spec)) return false;
-  const schema = (spec as ComponentSpecRuntime<SchemaOrNull>).schema;
-  return !schema || isValidAnalyzedSchema(schema, analyzeSchema(schema));
+  return validateComponentSpec(spec) === null;
 }
 
 /** Component type guard */
@@ -193,25 +223,16 @@ class ComponentRuntime<
    * Create a new component.
    * @param spec - The component's specification.
    * @throws {SpecError} - If a column uses the unsupported `[Ctor, initial]` tuple form
-   * @throws {SpecError} - If the spec is otherwise invalid
+   * @throws {SpecError} - If the spec is otherwise invalid; the message names the offending option or property
    */
   constructor(spec: ComponentSpec<TValue, TStorage>) {
     const declared = (spec ?? {}) as { name?: unknown; schema?: unknown };
     const declaredSchema = declared.schema;
     const analysis = declaredSchema ? analyzeSchema(declaredSchema) : undefined;
-    if (
-      !hasValidSpecHeader(spec) ||
-      (analysis !== undefined && !isValidAnalyzedSchema(declaredSchema as object, analysis))
-    ) {
+    const error = describeSpecHeaderError(spec, "component") ?? analysis?.error ?? null;
+    if (error !== null) {
       assertNoTupleColumns(`component "${String(declared.name)}"`, declaredSchema);
-      if (analysis?.wellFormed && analysis.unsupportedKey !== undefined) {
-        throw new SpecError(
-          `Invalid component specification: column "${analysis.unsupportedKey}" must use a number-valued typed array ` +
-            "(Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, " +
-            "Float16Array, Float32Array, Float64Array).",
-        );
-      }
-      throw new SpecError("Invalid component specification.");
+      throw new SpecError(`Invalid component specification: ${error}`);
     }
     const runtimeSpec = spec as ComponentSpecRuntime<TStorage>;
 
