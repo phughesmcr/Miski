@@ -15,7 +15,9 @@ const body = new Component({
 });
 const tile = new Component({ name: "tile", schema: { kind: Uint8Array, flags: Uint8Array, region: Uint16Array } });
 const stats = new Component({ name: "stats", schema: { hp: Int32Array, seed: Uint32Array, age: Uint16Array } });
-const soft = new Component({ name: "soft", schema: { warmth: Float16Array, wet: Float16Array } });
+// Runtimes without Float16Array save f32 instead, so the bench still runs there (five types).
+const F16 = typeof Float16Array !== "undefined" ? Float16Array : Float32Array;
+const soft = new Component({ name: "soft", schema: { warmth: F16, wet: F16 } });
 
 const world = new World({ capacity: ENTITIES, components: [body, tile, stats, soft] });
 await world.init();

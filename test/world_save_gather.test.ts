@@ -4,23 +4,28 @@ import { Component, saveWorld, World, worldSaveFromDocument, worldSaveToDocument
 import { assertEquals } from "./helpers.ts";
 
 // Every numeric element type, written with values at and around each type's edges, in non-slot owner order.
-const mixed = new Component({
-  name: "mixed",
-  schema: {
-    u8: Uint8Array,
-    u16: Uint16Array,
-    u32: Uint32Array,
-    i32: Int32Array,
-    f16: Float16Array,
-    f32: Float32Array,
-    i8: Int8Array,
-    i16: Int16Array,
-    f64: Float64Array,
-    u8c: Uint8ClampedArray,
-  },
-});
+const HAS_F16 = typeof Float16Array !== "undefined";
+
+function mixedComponent() {
+  return new Component({
+    name: "mixed",
+    schema: {
+      u8: Uint8Array,
+      u16: Uint16Array,
+      u32: Uint32Array,
+      i32: Int32Array,
+      f16: Float16Array,
+      f32: Float32Array,
+      i8: Int8Array,
+      i16: Int16Array,
+      f64: Float64Array,
+      u8c: Uint8ClampedArray,
+    },
+  });
+}
 
 async function build(): Promise<World> {
+  const mixed = mixedComponent();
   const world = new World({ capacity: 64, components: [mixed] });
   await world.init();
   const entities = [];
@@ -51,13 +56,17 @@ async function sha256(bytes: Uint8Array): Promise<string> {
   return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-Deno.test("per-type numeric gather: saves stay byte-identical across every element type", async () => {
-  const world = await build();
-  const bytes = saveWorld(world);
-  // The image path copies whole columns instead of gathering; it must agree byte for byte.
-  assertEquals(worldSaveFromDocument(worldSaveToDocument(bytes)), bytes, "image path agrees");
-  // Warm every gather past the optimizer, then check it still writes the same bytes.
-  for (let i = 0; i < 2000; i++) saveWorld(world);
-  assertEquals(saveWorld(world), bytes, "optimized gathers agree");
-  assertEquals(await sha256(bytes), GOLDEN, "matches the pre-specialisation save");
+Deno.test({
+  name: "per-type numeric gather: saves stay byte-identical across every element type",
+  ignore: !HAS_F16, // the golden hash covers the f16 layout
+  fn: async () => {
+    const world = await build();
+    const bytes = saveWorld(world);
+    // The image path copies whole columns instead of gathering; it must agree byte for byte.
+    assertEquals(worldSaveFromDocument(worldSaveToDocument(bytes)), bytes, "image path agrees");
+    // Warm every gather past the optimizer, then check it still writes the same bytes.
+    for (let i = 0; i < 2000; i++) saveWorld(world);
+    assertEquals(saveWorld(world), bytes, "optimized gathers agree");
+    assertEquals(await sha256(bytes), GOLDEN, "matches the pre-specialisation save");
+  },
 });
