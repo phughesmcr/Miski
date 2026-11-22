@@ -23,6 +23,7 @@ import {
   wordCount,
   WorldSaveError,
 } from "./format.ts";
+import { GATHERS } from "./gather.ts";
 import { type WorldSaveHost, worldSaveHost } from "./host.ts";
 import type { KnownLayout, SaveImage } from "./image-types.ts";
 import { parseSave } from "./image-read.ts";
@@ -332,7 +333,7 @@ class WorldSource extends SaveSource {
     const start = offset / FIELD_TYPE_BYTES[code]!;
     const column = state.storageColumns[t]!;
     if (ArrayBuffer.isView(column)) {
-      for (let j = 0; j < owners; j++) view[start + j] = (column as TypedArray)[ownerList[j]!]!;
+      GATHERS[code]!(view, start, column as TypedArray, ownerList, owners);
     } else {
       const getEntity = (column as SparseColumn).getEntity;
       for (let j = 0; j < owners; j++) view[start + j] = getEntity(ownerList[j]!)!;

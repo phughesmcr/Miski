@@ -12,6 +12,9 @@
   What is accepted is unchanged, and the error is still a `SpecError`. The
   README's Components section now lists the naming rule and the reserved
   names.
+- `saveWorld` gathers numeric columns through one loop per element type instead
+  of one shared, megamorphic loop. Output is byte-identical; a 20K-entity save
+  with six numeric types drops from about 6.3 ms to 0.31 ms.
 - Note for Deno users: Deno's default dependency-age policy may refuse a Miski
   release published in the last few hours. Pass
   `--minimum-dependency-age=0` to `deno add` / `deno install` to take it at
