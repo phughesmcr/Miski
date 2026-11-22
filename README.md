@@ -68,13 +68,13 @@ Pick your runtime. Same package, same sweetness.
 
 ```bash
 # Node
-npx jsr add @phughesmcr/miski@1.0.0-beta.4
+npx jsr add @phughesmcr/miski@1.0.0-beta.5
 
 # Deno
-deno add jsr:@phughesmcr/miski@1.0.0-beta.4
+deno add jsr:@phughesmcr/miski@1.0.0-beta.5
 
 # Bun
-bunx jsr add @phughesmcr/miski@1.0.0-beta.4
+bunx jsr add @phughesmcr/miski@1.0.0-beta.5
 ```
 
 ```ts

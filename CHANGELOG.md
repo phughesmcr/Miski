@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-beta.5 — 2026-11-22
 
 - An invalid component, tag, relation or system spec throws a `SpecError`
   that says what is wrong, instead of only `Invalid component specification.`
@@ -12,6 +12,10 @@
   What is accepted is unchanged, and the error is still a `SpecError`. The
   README's Components section now lists the naming rule and the reserved
   names.
+- Note for Deno users: Deno's default dependency-age policy may refuse a Miski
+  release published in the last few hours. Pass
+  `--minimum-dependency-age=0` to `deno add` / `deno install` to take it at
+  once.
 
 ## 1.0.0-beta.4 — 2026-11-21
 
