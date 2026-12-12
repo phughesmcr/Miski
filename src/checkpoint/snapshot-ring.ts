@@ -6,9 +6,11 @@ import type { TypedArray, TypedArrayConstructor } from "@/types/partitions.ts";
 type RingColumn = {
   readonly source: TypedArray;
   readonly copies: readonly TypedArray[];
-  /** Index into the ring's instances of the component this column belongs to. */
+  /** Index into the ring's instances, or -1 for a caller-supplied buffer with no component owner. */
   readonly owner: number;
 };
+
+const NO_BUFFERS: readonly TypedArray[] = [];
 
 /**
  * A preallocated ring of numeric column copies for a subset of a world's components.
@@ -18,6 +20,8 @@ type RingColumn = {
  * {@link restore} copy typed arrays in place. Nothing is allocated per call after construction. String and object
  * columns, tag components and capped (sparse) columns are rejected: this ring restores raw cell values, not
  * ownership, archetypes or side-column objects. A component left out of the ring is not read or written.
+ * An optional list of numeric typed arrays (a flat word block's `ints`) is copied the same way. Those arrays
+ * have no component owner, so a restore writes differing cells and does not mark a slot changed.
  *
  * {@link restore} tracks what it writes: each component with a cell that differs from the capture gets a new revision
  * (so `queryRevision` moves), and each owner slot whose cell differs is marked changed (so `getChanged` reports it).
@@ -41,14 +45,20 @@ export class SnapshotRing {
    * Copy the dense numeric columns of `instances`, retaining `depth` captures.
    * @param instances - Component instances whose dense numeric columns are copied. Column views are kept.
    * @param depth - How many captures to retain. At least 1.
-   * @throws {SpecError} If `depth` is not a positive integer, or an instance has no dense numeric columns
+   * @param buffers - Extra numeric typed arrays to copy, such as a word block's `ints`. No owner is marked.
+   * @throws {SpecError} If `depth` is not a positive integer, nothing is tracked, a buffer is not a numeric
+   * typed array, or an instance has no dense numeric columns
    */
-  constructor(instances: readonly DynamicComponentInstance[], depth: number) {
+  constructor(
+    instances: readonly DynamicComponentInstance[],
+    depth: number,
+    buffers: readonly TypedArray[] = NO_BUFFERS,
+  ) {
     if (!Number.isInteger(depth) || depth < 1) {
       throw new SpecError(`SnapshotRing depth must be a positive integer, got ${String(depth)}`);
     }
-    if (instances.length === 0) {
-      throw new SpecError("SnapshotRing needs at least one component instance");
+    if (instances.length === 0 && buffers.length === 0) {
+      throw new SpecError("SnapshotRing needs at least one component instance or buffer");
     }
     const columns: RingColumn[] = [];
     for (let i = 0; i < instances.length; i++) {
@@ -79,6 +89,19 @@ export class SnapshotRing {
         for (let slot = 0; slot < depth; slot++) copies.push(new Ctor(source.length));
         columns.push({ source, copies, owner: i });
       }
+    }
+    for (let i = 0; i < buffers.length; i++) {
+      const source = buffers[i]!;
+      if (
+        !ArrayBuffer.isView(source) || source instanceof DataView || source instanceof BigInt64Array ||
+        source instanceof BigUint64Array
+      ) {
+        throw new SpecError("SnapshotRing buffer must be a numeric typed array");
+      }
+      const copies: TypedArray[] = [];
+      const Ctor = source.constructor as TypedArrayConstructor;
+      for (let slot = 0; slot < depth; slot++) copies.push(new Ctor(source.length));
+      columns.push({ source, copies, owner: -1 });
     }
     this.#columns = columns;
     this.#instances = instances.slice();
@@ -127,16 +150,18 @@ export class SnapshotRing {
       const column = columns[i]!;
       const source = column.source;
       const copy = column.copies[slot]!;
-      const instance = instances[column.owner]!;
+      const owner = column.owner;
+      const instance = owner >= 0 ? instances[owner] : undefined;
       let differed = 0;
       for (let cell = 0; cell < source.length; cell++) {
         const value = copy[cell]!;
         if (Object.is(source[cell], value)) continue;
         source[cell] = value as never;
+        if (instance === undefined) continue;
         instance[$_RAW_RESTORE_KEY](cell);
         differed = 1;
       }
-      if (differed === 1) dirty[column.owner] = 1;
+      if (differed === 1) dirty[owner] = 1;
     }
     for (let i = 0; i < instances.length; i++) {
       if (dirty[i] === 1) instances[i]![$_RAW_RESTORE_KEY](-1);

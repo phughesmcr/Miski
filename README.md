@@ -206,8 +206,10 @@ your call. `sharedStorage: true` keeps numeric columns in one
 not shared, and `PartitionedBuffer` cannot be one because it extends
 `ArrayBuffer`. Only column values are shared: which slots are live, their
 generations and a capped component's slot-to-row map stay on the creating
-thread. `@phughesmcr/miski/quake-compat` is a separate entry, `WordBlock`,
-for a VM that wants one entity's words contiguous. Core does not import it.
+thread. `@phughesmcr/miski/quake-compat` exports `createWordBlock`: one flat
+row-major buffer (`slot * words + ofs`) with int and float views of the same
+bytes. Vec3s are three adjacent words. `diffInto` compares a shadow, and
+`SnapshotRing` can capture `block.ints`. Core does not import it.
 
 Await `init()` or `onReady()` before running systems. `onReady()` also waits
 for pending async init hooks of systems registered later. Lifecycle hooks may
@@ -432,7 +434,9 @@ const count = world.components.collectDirty(Position, shadow, out);
 `collectDirty` allocates nothing and does not read the sticky bits, so it works
 with `dirtySlots` off. A flat row-major word block (`slot * words + ofs`) calls
 `collectDirtyCells(current, shadow, words, slotCount, out)`, which writes the
-differing slots. Copy the shadow after sending.
+differing slots. `createWordBlock(...).diffInto(shadow, out)` does that for
+`[0, world.entities.highWater)`. Copy the shadow after sending. Pass
+`block.ints` to `SnapshotRing` to capture the block.
 
 Rollback sets the sticky bit when a restored dense cell differs from the value
 it replaced. `collectDirty` sees that restore because it reads the cells. The

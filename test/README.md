@@ -14,9 +14,9 @@ Runtime tests live in `*.test.ts` files and run via `deno test` (see `deno.json`
 | `world_api_conveniences.test.ts` | Soft reads, upserts, `createOrThrow`, iterable `queryList`, `world.frame`, `queryRevision`, `createEcsWorld` spawn, storage and tags |
 | `schema_hash.test.ts` | `compileComponentSchema` / `componentSchemaHash`: key-order stability, tags and `maxOwners` in the hash, no component identities allocated, shared bootstrap validation |
 | `module_graph.test.ts` | Forbidden import coupling edges, and core not importing quake-compat |
-| `quake_compat.test.ts` | `WordBlock`: word addressing, vec3 contiguity, and stable views across a write |
+| `quake_compat.test.ts` | `createWordBlock`: row-major indexing, int/float aliasing, vec3 contiguity without a per-slot view, `clearSlot`, `diffInto`, snapshot capture of the block, shared-storage opt-in |
 | `shared_storage.test.ts` | Opt-in `SharedArrayBuffer` columns: a write visible through a second view, a worker (`shared_storage_worker.ts`) reading and writing the columns, a capped component's rows through `includeSparse`, save/load and rollback writing the shared columns in place, `EcsWorld` forwarding the flag, the default world staying unshared, a non-boolean flag, and a clean skip when `SharedArrayBuffer` is missing |
-| `snapshot_ring.test.ts` | `SnapshotRing`: capture, restore, ring wrap, a component left out of the subset, and rejection of string columns and a zero depth |
+| `snapshot_ring.test.ts` | `SnapshotRing`: capture, restore, ring wrap, a component left out of the subset, a caller-supplied typed array, and rejection of string columns and a zero depth |
 | `component_integrity.test.ts` | Guarded identities, numeric writes and `canonicalizeStoredValue`, reserved schema fields, capped defaults, invalid and inherited-key payloads, inactive / unregistered / tag / non-owner access, batch add and remove atomicity, `getInstanceOrThrow`, raw storage as an unguarded escape hatch |
 | `dirty_slots.test.ts` | Sticky dirty bits for API writes, shadow compare for raw stores and a flat word block, slot order, rollback marking, uninitialized access |
 | `component_field_types.test.ts` | `field.*` bool / enum / entity / string / object fields: layout, defaults, validation, proxy, rollback, checkpoints, copy |

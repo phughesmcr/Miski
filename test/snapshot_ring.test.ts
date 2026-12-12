@@ -60,6 +60,15 @@ Deno.test("SnapshotRing rejects a bad depth and a non-numeric column", async () 
   const label = world.components.getInstanceOrThrow(Label);
   assertThrows(() => new SnapshotRing([health], 0), SpecError, "positive integer");
   assertThrows(() => new SnapshotRing([], 1), SpecError, "at least one");
+  const loose = new Int32Array(4);
+  loose[1] = 9;
+  const bufferRing = new SnapshotRing([], 1, [loose]);
+  bufferRing.capture();
+  loose[1] = 0;
+  loose[2] = 4;
+  bufferRing.restore();
+  assertEquals(loose[1], 9, "a caller-supplied buffer is restored");
+  assertEquals(loose[2], 0, "the other changed cell is restored");
   assertThrows(() => new SnapshotRing([label], 2), SpecError, "string or object");
   assert(world.components.isRegistered(Health), "rejection does not unregister the component");
 });

@@ -1,47 +1,155 @@
 /// <reference lib="deno.ns" />
 
-import { WordBlock } from "../src/quake-compat/mod.ts";
-import { assert, assertEquals, assertStrictEquals, assertThrows } from "./helpers.ts";
+import { SharedPartitionedBuffer } from "@phughesmcr/partitionedbuffer";
+import { ArgumentError, asSlotIndex, Component, entityIndex, SnapshotRing, SpecError, World } from "../mod.ts";
+import { createWordBlock } from "../src/quake-compat/mod.ts";
+import { assert, assertEquals, assertThrows } from "./helpers.ts";
 
-Deno.test("WordBlock addresses words and keeps vec3s contiguous", () => {
-  const block = new WordBlock(4, 8, [1, 5]);
-  const row = block.row(2);
-  row[3] = 11;
-  assertEquals(block.ints[(2 * 8) + 3], 11, "a row word is the packed int at slot * words + index");
-  row[1] = 0x3f800000; // float 1
-  const floats = block.floatRow(2);
-  assertEquals(floats[1], 1, "the float view aliases the same words");
+const Marker = new Component({ name: "wordMarker", schema: { n: Int32Array } });
 
-  const vec = block.vec3(2, 1);
-  assertEquals(vec.length, 3, "a vec3 is three floats");
-  assertEquals(vec.byteLength, 12, "those floats are contiguous");
-  vec[0] = 2;
-  vec[1] = 3;
-  vec[2] = 4;
-  assertEquals(floats[1], 2, "vec3[0] is the float at the word offset");
-  assertEquals(floats[2], 3, "vec3[1] is the next float");
-  assertEquals(floats[3], 4, "vec3[2] is the float after that");
-  assert(vec.buffer === block.floats.buffer, "the vec3 is a view of the block");
+function makeWorld(shared = false): World {
+  return new World({
+    capacity: 8,
+    components: [Marker],
+    ...(shared ? { sharedStorage: true } : {}),
+  });
+}
+
+Deno.test("createWordBlock is row-major and the int and float views alias", async () => {
+  const world = makeWorld();
+  await world.init();
+  const block = createWordBlock(world, { words: 8, vec3Fields: [1, 5] });
+  const entity = world.entities.createAt(asSlotIndex(2));
+  const slot = entityIndex(entity);
+  const at = block.index(slot, 3);
+  assertEquals(at, slot * 8 + 3, "index is slot * words + ofs");
+  block.ints[at] = 11;
+  assertEquals(block.ints[at], 11, "the int view stores the word");
+  block.floats[block.index(slot, 1)] = 1;
+  assertEquals(block.ints[block.index(slot, 1)], 0x3f800000, "the int view sees the float bits");
+  assertEquals(block.floats[block.index(slot, 1)], 1, "the float view reads those bits back");
+  assert(block.ints.buffer === block.floats.buffer, "the two views share one buffer");
+  assertEquals(block.ints.length, block.capacity * block.words, "the view covers exactly the rows");
+  assertEquals(block.floats.length, block.ints.length, "the float view has one float per word");
+  assert(!(block.ints.buffer instanceof SharedArrayBuffer), "the default block is not shared");
 });
 
-Deno.test("WordBlock views are stable across a write", () => {
-  const block = new WordBlock(2, 4, [0]);
-  const row = block.row(1);
-  const floats = block.floatRow(1);
-  const vec = block.vec3(1, 0);
-  row[0] = 7;
-  vec[1] = 8;
-  assertStrictEquals(block.row(1), row, "the int view is the same object");
-  assertStrictEquals(block.floatRow(1), floats, "the float view is the same object");
-  assertStrictEquals(block.vec3(1, 0), vec, "the vec3 view is the same object");
-  assertEquals(row[0], 7, "the write is still there");
-  assertEquals(floats[1], 8, "the vec3 write is still there");
+Deno.test("a vec3 is three adjacent words and not a view per slot", async () => {
+  const world = makeWorld();
+  await world.init();
+  const block = createWordBlock(world, { words: 8, vec3Fields: [1] });
+  const slot = entityIndex(world.entities.createOrThrow());
+  const origin = block.index(slot, 1);
+  assertEquals(block.index(slot, 2), origin + 1, "the second word is the next cell");
+  assertEquals(block.index(slot, 3), origin + 2, "the third word is the cell after that");
+  assertEquals(block.vec3Fields, [1], "the offset is recorded");
+  block.floats[origin] = 2;
+  block.floats[origin + 1] = 3;
+  block.floats[origin + 2] = 4;
+  assertEquals(block.floats[origin], 2, "vec3[0] is the float at the word offset");
+  assertEquals(block.floats[origin + 1], 3, "vec3[1] is the next float");
+  assertEquals(block.floats[origin + 2], 4, "vec3[2] is the float after that");
+  assertEquals(typeof block.index(slot, 1), "number", "addressing a vec3 does not return a view");
 });
 
-Deno.test("WordBlock rejects a vec3 that does not fit", () => {
-  assertThrows(() => new WordBlock(1, 4, [2]), RangeError, "three words");
-  assertThrows(() => new WordBlock(0, 4), RangeError, "capacity");
-  const block = new WordBlock(1, 4, [0]);
-  assertThrows(() => block.vec3(0, 1), RangeError, "not a declared vec3");
-  assertThrows(() => block.row(1), RangeError, "outside");
+Deno.test("clearSlot zeros one row and leaves the next slot", async () => {
+  const world = makeWorld();
+  await world.init();
+  const block = createWordBlock(world, { words: 4 });
+  const slot = entityIndex(world.entities.createOrThrow());
+  assertEquals(block.ints[block.index(slot, 0)], 0, "a new block's row is already zero");
+  block.ints[block.index(slot, 0)] = 9;
+  block.ints[block.index(slot, 3)] = 8;
+  block.ints[block.index(slot + 1, 0)] = 7;
+  block.clearSlot(slot);
+  assertEquals(block.ints[block.index(slot, 0)], 0, "clearSlot zeros the first word");
+  assertEquals(block.ints[block.index(slot, 3)], 0, "clearSlot zeros the last word");
+  assertEquals(block.ints[block.index(slot + 1, 0)], 7, "the next slot is left alone");
+  assertThrows(() => block.clearSlot(-1), ArgumentError, "outside");
+  assertThrows(() => block.clearSlot(block.capacity), ArgumentError, "outside");
+});
+
+Deno.test("diffInto sees a raw word store in slot order", async () => {
+  const world = makeWorld();
+  await world.init();
+  const block = createWordBlock(world, { words: 4, vec3Fields: [0] });
+  world.entities.createAt(asSlotIndex(1));
+  world.entities.createAt(asSlotIndex(3));
+  const shadow = new Int32Array(block.ints.length);
+  const out = new Uint32Array(4);
+  block.floats[block.index(3, 1)] = 1;
+  block.ints[block.index(1, 0)] = 5;
+  const count = block.diffInto(shadow, out);
+  assertEquals(count, 2, "both raw stores differ from the zero shadow");
+  assertEquals(out[0], 1, "the lower slot is first");
+  assertEquals(out[1], 3, "the higher slot is second");
+  shadow.set(block.ints);
+  assertEquals(block.diffInto(shadow, out), 0, "a copied shadow matches");
+});
+
+Deno.test("a snapshot ring restores the word block and diffInto sees it", async () => {
+  const world = makeWorld();
+  await world.init();
+  const block = createWordBlock(world, { words: 4 });
+  const slot = entityIndex(world.entities.createOrThrow());
+  const at = block.index(slot, 2);
+  const ring = new SnapshotRing([], 2, [block.ints]);
+  block.ints[at] = 1;
+  ring.capture();
+  block.ints[at] = 2;
+  ring.capture();
+  block.ints[at] = 3;
+  ring.restore(2);
+  assertEquals(block.ints[at], 1, "age 2 is the older capture");
+  ring.restore(1);
+  assertEquals(block.ints[at], 2, "age 1 is the latest capture");
+
+  const shadow = new Int32Array(block.ints.length);
+  shadow.set(block.ints);
+  block.ints[at] = 0;
+  const out = new Uint32Array(4);
+  assertEquals(block.diffInto(shadow, out), 1, "the raw store differs from the sent shadow");
+  assertEquals(out[0], slot, "the restored slot is the one that changed");
+  ring.restore();
+  assertEquals(block.ints[at], 2, "restore puts the sent word back");
+  assertEquals(block.diffInto(shadow, out), 0, "the shadow matches the restored word");
+});
+
+Deno.test("createWordBlock rejects a bad spec", () => {
+  const world = makeWorld();
+  assertThrows(() => createWordBlock(world, { words: 4, vec3Fields: [2] }), SpecError, "three words");
+  assertThrows(() => createWordBlock(world, { words: 4, vec3Fields: [1, 1] }), SpecError, "listed twice");
+  assertThrows(() => createWordBlock(world, { words: 0 }), SpecError, "positive integer");
+  assertThrows(() => createWordBlock({} as World, { words: 4 }), SpecError, "requires a World");
+  assertThrows(() => createWordBlock(world, { words: 4, shared: "yes" as never }), SpecError, "boolean");
+});
+
+Deno.test({
+  name: "createWordBlock uses a SharedArrayBuffer when shared",
+  ignore: !SharedPartitionedBuffer.isSupported(),
+  fn: async () => {
+    const world = makeWorld(true);
+    await world.init();
+    const block = createWordBlock(world, { words: 4, shared: true });
+    assert(block.shared, "the block records the opt-in");
+    assert(block.ints.buffer instanceof SharedArrayBuffer, "the words live in a SharedArrayBuffer");
+    assertEquals(block.ints.length, block.capacity * block.words, "the shared view covers exactly the rows");
+    const memory = world.sharedMemory;
+    assert(memory !== null, "the world has its own shared columns");
+    assert(block.ints.buffer !== memory.buffer, "the block is not the world's column buffer");
+    const plain = createWordBlock(world, { words: 4 });
+    assert(!(plain.ints.buffer instanceof SharedArrayBuffer), "omitting shared keeps a normal buffer");
+  },
+});
+
+Deno.test({
+  name: "createWordBlock shared storage rejects a missing SharedArrayBuffer",
+  ignore: SharedPartitionedBuffer.isSupported(),
+  fn: () => {
+    assertThrows(
+      () => createWordBlock(makeWorld(), { words: 4, shared: true }),
+      SpecError,
+      "SharedArrayBuffer",
+    );
+  },
 });

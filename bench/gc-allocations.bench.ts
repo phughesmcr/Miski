@@ -18,7 +18,7 @@ import {
   World,
 } from "../mod.ts";
 import type { ComponentInstance, Entity, PendingEntity } from "../mod.ts";
-import { WordBlock } from "../src/quake-compat/mod.ts";
+import { createWordBlock } from "../src/quake-compat/mod.ts";
 import {
   countEntities,
   createBenchmarkComponents,
@@ -787,7 +787,16 @@ function commandPendingRelationBatch(round: number): void {
   pendingWorld.refresh();
 }
 
-const wordBlock = new WordBlock(32, 8, [1]);
+const wordMarker = new Component({ name: "gcWordBlock", schema: { n: Int32Array } });
+const wordWorld = new World({ capacity: 32, components: [wordMarker] });
+await wordWorld.init();
+for (let slot = 0; slot < wordWorld.entities.capacity; slot++) wordWorld.entities.createOrThrow();
+const wordBlock = createWordBlock(wordWorld, { words: 8, vec3Fields: [1] });
+const wordShadow = new Int32Array(wordBlock.ints.length);
+const wordOut = new Uint32Array(wordWorld.entities.capacity);
+const wordRingBuffer = wordBlock.ints;
+const wordRing = new SnapshotRing([], 2, [wordRingBuffer]);
+wordRing.capture();
 let wordTick = 0;
 
 const scenarios: Scenario[] = [
@@ -802,13 +811,26 @@ const scenarios: Scenario[] = [
       objectSink = new World({ capacity: 256, components: mixed.components.all });
     },
   },
-  budgeted("word block row and vec3 views", 250_000, () => {
-    const row = wordBlock.row(3);
-    const vec = wordBlock.vec3(3, 1);
-    row[0] = wordTick;
-    vec[0] = wordTick;
+  budgeted("word block diffInto", 250_000, () => {
+    const at = wordBlock.index(3, 0);
+    wordBlock.ints[at] = wordTick;
+    const count = wordBlock.diffInto(wordShadow, wordOut);
     wordTick++;
-    numericSink ^= row[0] ?? 0;
+    numericSink ^= count;
+  }),
+  {
+    name: "word block create",
+    iterations: 250,
+    warmupIterations: 2_000,
+    maxSteadyStateBeforeGcBytesPerIter: WORLD_CONSTRUCTOR_BUDGET_BYTES_PER_ITER,
+    fn: () => {
+      objectSink = createWordBlock(wordWorld, { words: 8, vec3Fields: [1] });
+    },
+  },
+  budgeted("word block snapshot ring", 50_000, () => {
+    wordRingBuffer[0] = wordTick;
+    wordRing.capture();
+    wordRing.restore(1);
   }),
   budgeted("entity create/destroy recycled hot path + refresh", 250_000, () => {
     const entity = mustCreateEntity(lifecycle.world);

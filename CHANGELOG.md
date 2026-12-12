@@ -36,14 +36,24 @@
   generations are not shared, so a worker cannot tell which slots are live, and
   a capped (sparse) component's rows cannot be matched to slots off-thread.
   Save/load and rollback write into the shared columns in place.
-- `@phughesmcr/miski/quake-compat` exports `WordBlock`: one contiguous run of
-  words per slot, aliased as int and float, with stable vec3 views. It is not
-  a Miski component and core does not import it. It does not parse QuakeC or
-  implement a reuse delay.
+- `@phughesmcr/miski/quake-compat` exports `createWordBlock(world, { words,
+  vec3Fields, shared })`: one flat row-major buffer, `slot * words + ofs`, with
+  `Int32Array` and `Float32Array` views of the same bytes. A vec3 is three
+  adjacent words. No view is allocated per slot. `clearSlot` zeros one row;
+  the entity API has no create or destroy listener, so the caller uses it when
+  a slot is created or destroyed. `diffInto(shadow, out)` is `collectDirtyCells`
+  over `[0, highWater)`. `shared: true` stores the block in a `SharedArrayBuffer`
+  from `SharedPartitionedBuffer` (its own buffer, not `world.sharedMemory`) and
+  throws `SpecError` when `SharedArrayBuffer` is missing. Pass `block.ints` to
+  `SnapshotRing` to capture it. Core does not import this module. A reuse delay
+  is `entities.setReuseVeto`.
 - `SnapshotRing` keeps a fixed number of in-place copies of the dense numeric
-  columns of a component subset. `capture` and `restore` allocate nothing
-  after construction. String and object columns, tags and capped columns are
-  rejected. Ownership and archetypes are left to rollback.
+  columns of a component subset, and of any extra numeric typed arrays passed
+  as a third argument (a word block's `ints`). `capture` and `restore` allocate
+  nothing after construction. String and object columns, tags and capped
+  columns are rejected. A raw buffer has no owner, so restoring it writes the
+  differing cells and does not mark a slot. Ownership and archetypes are left
+  to rollback.
 - `SnapshotRing.restore` bumps the revision of each component whose cells
   differed and marks the differing owners changed, so `queryRevision` and
   `getChanged` see restored values. It stores no generations, so a slot reused
