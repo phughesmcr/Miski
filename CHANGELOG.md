@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `SnapshotRing` keeps a fixed number of in-place copies of the dense numeric
+  columns of a component subset. `capture` and `restore` allocate nothing
+  after construction. String and object columns, tags and capped columns are
+  rejected. Ownership and archetypes are left to rollback.
+- `SnapshotRing.restore` bumps the revision of each component whose cells
+  differed and marks the differing owners changed, so `queryRevision` and
+  `getChanged` see restored values. It stores no generations, so a slot reused
+  since the capture gets the old values; this is documented.
+
 - `WorldSpec.sharedStorage: true` stores numeric columns in a `SharedArrayBuffer`
   via `SharedPartitionedBuffer`. The `world.sharedMemory` getter returns that
   buffer and its layout. `PartitionedBuffer` still extends `ArrayBuffer`, so it
