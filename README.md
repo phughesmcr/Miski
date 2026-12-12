@@ -202,8 +202,11 @@ world.frame(() => { /* … */ }); // refresh always runs after the callback
 
 Capacity must be between **8** and **65536**. Cozy studio or full stadium —
 your call. `sharedStorage: true` keeps numeric columns in one
-`SharedArrayBuffer` (`world.sharedMemory()`); the default buffer is not
-shared, and `PartitionedBuffer` cannot be one because it extends `ArrayBuffer`.
+`SharedArrayBuffer` (the `world.sharedMemory` getter); the default buffer is
+not shared, and `PartitionedBuffer` cannot be one because it extends
+`ArrayBuffer`. Only column values are shared: which slots are live, their
+generations and a capped component's slot-to-row map stay on the creating
+thread.
 
 Await `init()` or `onReady()` before running systems. `onReady()` also waits
 for pending async init hooks of systems registered later. Lifecycle hooks may

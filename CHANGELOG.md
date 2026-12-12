@@ -3,11 +3,15 @@
 ## Unreleased
 
 - `WorldSpec.sharedStorage: true` stores numeric columns in a `SharedArrayBuffer`
-  via `SharedPartitionedBuffer`. `world.sharedMemory()` returns that buffer and
-  its layout. `PartitionedBuffer` still extends `ArrayBuffer`, so it cannot
-  itself be shared. The default stays a normal buffer. Sparse owner indexes
-  stay on the creating thread, and column writes are not atomic. Construction
-  throws `SpecError` when `SharedArrayBuffer` is unavailable.
+  via `SharedPartitionedBuffer`. The `world.sharedMemory` getter returns that
+  buffer and its layout. `PartitionedBuffer` still extends `ArrayBuffer`, so it
+  cannot itself be shared. The default stays a normal buffer. Sparse owner
+  indexes stay on the creating thread, and column writes are not atomic.
+  Construction throws `SpecError` when `SharedArrayBuffer` is unavailable.
+  `EcsWorld` (`createEcsWorld`) forwards `sharedStorage`. Slot occupancy and
+  generations are not shared, so a worker cannot tell which slots are live, and
+  a capped (sparse) component's rows cannot be matched to slots off-thread.
+  Save/load and rollback write into the shared columns in place.
 
 ## 1.0.0-beta.5 — 2026-11-22
 

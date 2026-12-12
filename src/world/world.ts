@@ -461,7 +461,9 @@ export class World {
 
   /**
    * Shared column memory and the layout for `createPartitionViews`, or `null` when columns use a normal ArrayBuffer.
-   * Sparse owner indexes are not shared. Typed-array writes are not atomic.
+   * Only column values are shared: slot occupancy and generations are not, so a worker cannot tell which slots are
+   * live, and a capped component's rows (`createPartitionViews(..., { includeSparse: true })`) cannot be matched to
+   * slots off-thread. Typed-array writes are not atomic.
    */
   get sharedMemory(): { buffer: SharedArrayBuffer; layout: BufferLayout } | null {
     return this.#componentManager.sharedMemory();

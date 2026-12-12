@@ -13,6 +13,7 @@ import {
 import { Relation, type RelationDeletePolicy } from "@/relation/relation.ts";
 import type { DynamicComponent } from "@/types/component.ts";
 import type { ComponentValue, TypedArrayConstructor } from "@/types/partitions.ts";
+import type { WorldSpec } from "@/types/world-api.ts";
 import { World } from "@/world/world.ts";
 
 /** Storage handles for data components keyed by name. */
@@ -73,6 +74,8 @@ export type EcsWorldConfig<
     readonly capacity: number;
     /** Relations by name; each becomes a {@link Relation} on {@link EcsWorld.relations}. */
     readonly relations?: R;
+    /** Back numeric columns with one SharedArrayBuffer; forwarded to {@link WorldSpec.sharedStorage}. */
+    readonly sharedStorage?: boolean;
   }
   & (
     | {
@@ -192,7 +195,9 @@ export class EcsWorld<
       }
     }
     Object.freeze(this.relations);
-    this.world = new World({ capacity: config.capacity, components: componentList });
+    const spec: WorldSpec = { capacity: config.capacity, components: componentList };
+    if (config.sharedStorage !== undefined) spec.sharedStorage = config.sharedStorage;
+    this.world = new World(spec);
     for (const name of keysOf(this.components)) {
       const key = String(name);
       (this.storage as Record<string, unknown>)[key] = this.world.components.getInstanceOrThrow(

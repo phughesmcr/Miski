@@ -20,10 +20,12 @@ export type WorldSpec = {
   /** The components to register in the World */
   components: DynamicComponent[];
   /**
-   * When `true`, numeric columns are views of one SharedArrayBuffer (`world.sharedMemory()`).
+   * When `true`, numeric columns are views of one SharedArrayBuffer (the `world.sharedMemory` getter).
    * `PartitionedBuffer` itself extends `ArrayBuffer`, so it cannot be shared; this opts into
    * `SharedPartitionedBuffer`. Requires `SharedArrayBuffer` (a cross-origin isolated page in browsers).
-   * Sparse owner indexes stay on the creating thread, and column writes are not atomic. Default `false`.
+   * Only column values are shared: slot occupancy, generations and a capped (sparse) component's slot-to-row map
+   * stay on the creating thread, so a worker cannot tell which slots are live. Column writes are not atomic.
+   * Default `false`.
    */
   sharedStorage?: boolean;
 };
