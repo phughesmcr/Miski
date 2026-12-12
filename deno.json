@@ -143,7 +143,7 @@
     },
     "test": {
       "description": "Run tests with the committed lockfile",
-      "command": "deno test --frozen --allow-read=README.md,CHANGELOG.md,mod.ts,src,test/no_float16_worker.ts"
+      "command": "deno test --frozen --allow-read=README.md,CHANGELOG.md,mod.ts,src,test/no_float16_worker.ts,test/shared_storage_worker.ts"
     },
     "publish:dry-run": {
       "description": "Validate the JSR package without publishing",

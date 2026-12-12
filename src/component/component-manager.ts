@@ -1,4 +1,4 @@
-import { PartitionedBuffer } from "@phughesmcr/partitionedbuffer";
+import { type BufferLayout, PartitionedBuffer, SharedPartitionedBuffer } from "@phughesmcr/partitionedbuffer";
 
 import { $_COMPONENT_ID_KEY } from "@/constants.ts";
 import { type EntityArray, packEntity, type PackSlot } from "@/entity/entity.ts";
@@ -63,7 +63,8 @@ export type ComponentBundleCommitEntry = {
  */
 export class ComponentManager {
   /** The storage buffer for the component manager */
-  #buffer: PartitionedBuffer;
+  /** Column storage. A SharedPartitionedBuffer only when the world opted in; PartitionedBuffer cannot be a SAB. */
+  #buffer: PartitionedBuffer | SharedPartitionedBuffer;
   /** The maximum number of entities this manager can track */
   #capacity: number;
   /** The registry of component instances by name */
@@ -105,6 +106,7 @@ export class ComponentManager {
    * @param nextWorldRevision - Optional monotonic world revision bump
    * @param packSlot - Packs a live slot into an entity handle (defaults to generation 0)
    * @param isActive - Validates canonical live entity handles
+   * @param sharedStorage - Back columns with a SharedArrayBuffer. The caller has already checked support.
    */
   constructor(
     capacity: number,
@@ -112,11 +114,12 @@ export class ComponentManager {
     nextWorldRevision: () => number = () => 0,
     packSlot: PackSlot = (slot) => packEntity(slot, 0),
     isActive: (entity: Entity) => boolean = (entity) => Number.isInteger(entity) && entity >= 0 && entity < capacity,
+    sharedStorage = false,
   ) {
     // create the storage buffer
     const storageSize = components.reduce((acc, component) => acc + getComponentStorageSize(component, capacity), 0);
     const size = roundUpToMultiple(Math.max(storageSize, capacity), capacity);
-    this.#buffer = new PartitionedBuffer(size, capacity);
+    this.#buffer = sharedStorage ? new SharedPartitionedBuffer(size, capacity) : new PartitionedBuffer(size, capacity);
     this.#capacity = capacity;
     this.#nextWorldRevision = nextWorldRevision;
     this.#iterators = new SlotPackIteratorPool(packSlot);
@@ -194,6 +197,17 @@ export class ComponentManager {
   #bumpRevision(state: ComponentState): void {
     state.revision++;
     state.lastChangedRevision = this.#nextWorldRevision();
+  }
+
+  /**
+   * The shared column memory and the layout a worker passes to `createPartitionViews`.
+   * `null` when this world uses a normal ArrayBuffer. Sparse owner indexes are not in the buffer.
+   * @internal
+   */
+  sharedMemory(): { buffer: SharedArrayBuffer; layout: BufferLayout } | null {
+    const buffer = this.#buffer;
+    if (!(buffer instanceof SharedPartitionedBuffer)) return null;
+    return { buffer: buffer.buffer, layout: buffer.getLayout() };
   }
 
   /** @returns the number of components registered */

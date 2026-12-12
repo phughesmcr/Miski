@@ -778,6 +778,10 @@ const scenarios: Scenario[] = [
   {
     name: "create(bundle)/destroy with reservedSlots",
     iterations: 20_000,
+    // Bundle create with reserved slots keeps tiering up past the default warmup on CI; a recompile in a measured
+    // round adds about 20-45 KiB, so warm up longer across collections.
+    warmupIterations: 40_000,
+    warmupCollections: 4,
     maxSteadyStateBeforeGcBytesPerIter: ZERO_ALLOC_BUDGET_BYTES_PER_ITER,
     fn: () => {
       const entity = slotReserved.world.entities.createOrThrow(slotReserved.bundle);
