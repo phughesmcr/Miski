@@ -18,11 +18,20 @@
 - `WorldSpec.dirtySlots: true` records a sticky per-slot dirty bit for writes
   through the storage API (`set`, `setData`, the proxy, `markChanged`).
   `isDirty`, `clearDirty` and `getDirty` read and clear it. `refresh` does not.
-  A direct `storage.partitions` store is not dirty: a Proxy that intercepted
-  the store allocated about 0.48 bytes per write, over the hot-path budget once
-  a tick writes more than one cell. The default is off, so worlds that do not
-  opt in allocate no dirty-slot storage. The bits are not part of a save or a
-  rollback.
+  `getDirty` yields entities in ascending slot order. `isDirty` and `getDirty`
+  throw on an uninitialized world, as `clearDirty` already did. A direct
+  `storage.partitions` store does not set the bit: a Proxy on the column
+  allocated about 0.48 bytes per write. Compare the cells instead.
+  `world.components.collectDirty(component, shadow, out)` writes the owning
+  entities whose dense numeric cells differ from a caller-owned shadow (one
+  typed array per column, same lengths) into `out`, in slot order, and
+  allocates nothing. A flat row-major block uses
+  `collectDirtyCells(current, shadow, stride, slotCount, out)`, which writes
+  differing slots. Neither copies the shadow; copy it after sending. Rollback
+  sets the sticky bit when a restored dense cell differs from the value it
+  replaced. `collectDirty` reads the cells, so it sees that restore with or
+  without the bit. The default is off, so worlds that never read the bits
+  allocate no dirty-slot storage. The bits are not part of a save.
 
 ## 1.0.0-beta.5 — 2026-11-22
 

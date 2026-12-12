@@ -4,6 +4,7 @@ import { $_COMPONENT_ID_KEY } from "@/constants.ts";
 import { type EntityArray, packEntity, type PackSlot } from "@/entity/entity.ts";
 import { SlotPackIteratorPool } from "@/entity/pooled-entity-iterator.ts";
 import {
+  ArgumentError,
   ComponentDataError,
   componentDisplayName,
   EntityNotFoundError,
@@ -32,6 +33,7 @@ import {
   type SparseColumn,
 } from "./component-state.ts";
 import { prepareEntityStorageData, writeEntityStorageData, writeEntityStorageRow } from "./component-storage-write.ts";
+import { dirtyColumnsDiffer } from "./dirty-compare.ts";
 import { decodeFieldValue, encodeFieldValue, sideDefault } from "./field-codec.ts";
 
 export type { ComponentManagerSnapshot };
@@ -95,6 +97,8 @@ export class ComponentManager {
   #isActive: (entity: Entity) => boolean;
   /** When true, API writes record a sticky per-slot dirty bit. Direct column stores do not. */
   #trackDirty: boolean;
+  /** Packs a live slot into the entity handle {@link collectDirty} writes. */
+  readonly #packSlot: PackSlot;
   /** Tracking callbacks used by rollback restore (allocated once). */
   readonly #snapshotHooks: ComponentSnapshotRestoreHooks = {
     ownerFlags: (state) => this.#ownerFlags(state),
@@ -128,6 +132,7 @@ export class ComponentManager {
     this.#iterators = new SlotPackIteratorPool(packSlot);
     this.#isActive = isActive;
     this.#trackDirty = trackDirty;
+    this.#packSlot = packSlot;
     this.#registryByName = Object.create(null);
     this.#publicRegistry = {};
     this.#states = [];
@@ -638,7 +643,61 @@ export class ComponentManager {
     const state = this.#states[this.getInstanceOrThrow(component).id]!;
     const dirty = state.dirty;
     if (dirty === null) return this.#iterators.open(state.changed, 0);
+    dirty.orderBySlot();
     return this.#iterators.open(dirty, dirty.count);
+  }
+
+  /**
+   * Write owning entities whose dense numeric cells differ from `shadow` into `out`, in ascending slot order.
+   * Does not allocate, does not read the sticky bits, and does not update `shadow`.
+   * @throws {ArgumentError} If the component is capped, `shadow` does not match the columns, or `out` is too short
+   * @throws {NotRegisteredError} If the component is not registered
+   * @internal
+   */
+  collectDirty<
+    TValue extends SchemaOrNull,
+    TStorage extends SchemaOrNull = TValue,
+  >(
+    component: Component<TValue, TStorage> | string,
+    shadow: readonly ArrayLike<number>[],
+    out: { readonly length: number; [index: number]: number },
+  ): number {
+    const state = this.#states[this.getInstanceOrThrow(component).id]!;
+    const columns = state.storageColumns;
+    const name = state.instance.name;
+    if (state.usesSparseStorage) {
+      throw new ArgumentError(`collectDirty needs dense columns; component "${name}" is capped`);
+    }
+    if (shadow.length !== columns.length) {
+      throw new ArgumentError(
+        `collectDirty shadow has ${shadow.length} columns, component "${name}" has ${columns.length}`,
+      );
+    }
+    for (let c = 0; c < columns.length; c++) {
+      const copy = shadow[c];
+      const column = columns[c]!;
+      if (copy === undefined || copy.length !== column.length) {
+        throw new ArgumentError(
+          `collectDirty shadow column ${c} length ${
+            copy === undefined ? "missing" : copy.length
+          } does not match column length ${column.length}`,
+        );
+      }
+    }
+    if (columns.length === 0) return 0;
+    const flags = state.ownerFlags;
+    if (flags === null) return 0;
+    let written = 0;
+    const room = out.length;
+    const pack = this.#packSlot;
+    for (let slot = 0; slot < this.#capacity; slot++) {
+      if (flags[slot] !== 1 || !dirtyColumnsDiffer(columns, shadow, slot)) continue;
+      if (written === room) {
+        throw new ArgumentError(`collectDirty out length ${room} cannot hold every dirty slot`);
+      }
+      out[written++] = pack(slot);
+    }
+    return written;
   }
 
   /**

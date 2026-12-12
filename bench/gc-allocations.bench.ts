@@ -4,6 +4,7 @@
 
 import { getHeapSpaceStatistics, getHeapStatistics } from "node:v8";
 import {
+  collectDirtyCells,
   CommandBuffer,
   Component,
   entityIndex,
@@ -433,6 +434,13 @@ await dirtyWorld.init();
 const dirtyEntity = dirtyWorld.entities.createOrThrow();
 dirtyWorld.components.add(dirtyColumn, dirtyEntity);
 const dirtyInstance = dirtyWorld.components.getInstanceOrThrow(dirtyColumn);
+const dirtyStorage = dirtyInstance.storage;
+if (dirtyStorage === null) throw new Error("gc dirty column has no storage");
+const dirtyShadow = [new Float32Array(dirtyStorage.partitions.x.length)];
+const dirtyCompareOut = new Uint32Array(4);
+const flatCurrent = new Int32Array(32);
+const flatShadow = new Int32Array(32);
+const flatOut = new Uint32Array(8);
 let dirtyValue = 0;
 const healthOwnerEntity = mixed.entities[129]!;
 const transitionEntity = mustCreateEntity(lifecycle.world);
@@ -896,6 +904,14 @@ const scenarios: Scenario[] = [
   budgeted("dirty slot set and clear", 250_000, () => {
     dirtyInstance.set(dirtyEntity, "x", dirtyValue++);
     dirtyInstance.clearDirty(dirtyEntity);
+  }),
+  budgeted("collectDirty shadow compare", 250_000, () => {
+    dirtyStorage.partitions.x[entityIndex(dirtyEntity)] = dirtyValue++;
+    numericSink ^= dirtyWorld.components.collectDirty(dirtyColumn, dirtyShadow, dirtyCompareOut);
+  }),
+  budgeted("collectDirtyCells flat word compare", 250_000, () => {
+    flatCurrent[0] = dirtyValue;
+    numericSink ^= collectDirtyCells(flatCurrent, flatShadow, 4, 8, flatOut);
   }),
   budgeted("setData with reused data object", 250_000, () => {
     positionData.x = numericSink++;

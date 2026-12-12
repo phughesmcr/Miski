@@ -151,6 +151,24 @@ export function restoreComponentManagerSnapshot(
     // The changed window is a sparse set: assigning rewrites only the captured members.
     state.changed.assign(snap.changed);
 
+    // Rollback writes cells without the column writers, so a sticky bit cleared after the
+    // speculative store would stay clear. Dense cells still hold the pre-restore value.
+    // Mark an owner only when a restored cell differs. SnapshotRing, on its own branch,
+    // marks changed slots when it restores; this is the rollback-scope path.
+    const dirty = state.dirty;
+    if (dirty !== null && sparse === undefined) {
+      for (let j = 0; j < ownerCount; j++) {
+        const slot = ownerSlots[j]!;
+        if (dirty.has(slot)) continue;
+        for (let c = 0; c < columns.length; c++) {
+          if (!Object.is(columns[c]![slot], snap.rows[c]![j])) {
+            dirty.add(slot);
+            break;
+          }
+        }
+      }
+    }
+
     for (let c = 0; c < columns.length; c++) {
       const column = columns[c]!;
       const values = snap.rows[c]!;

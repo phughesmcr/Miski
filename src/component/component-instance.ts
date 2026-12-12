@@ -64,12 +64,11 @@ export class ComponentInstance<
    * entity fields are typed arrays holding raw values (0 / 1, label index, packed handle or -1); string / object fields
    * are JS arrays.
    *
-   * Direct access is an unguarded escape hatch: writes are not validated, ownership-checked or change-tracked, and
-   * writes to non-owner slots are never reported by `getChanged` or `isDirty`. A Proxy on these columns would see
-   * the store and allocate on every write, so dirty bits stay with the storage API (`set`, `setData`, `proxy`,
-   * `markChanged`). For components with `maxOwners`, a non-owner write
-   * may temporarily occupy one of the capped dense rows; those rows are reclaimed (and their data discarded) the next
-   * time an add needs them, so stray writes can never block an owner from being added.
+   * Direct access is an unguarded escape hatch: writes are not validated or ownership-checked, and they do not set
+   * the sticky dirty bit or `getChanged`. `collectDirty` sees an owner slot by comparing the cells with a shadow.
+   * A Proxy on these columns would see the store and allocate on every write. For components with `maxOwners`, a
+   * non-owner write may temporarily occupy one of the capped dense rows; those rows are reclaimed (and their data
+   * discarded) the next time an add needs them, so stray writes can never block an owner from being added.
    */
   readonly storage: TStorage extends null ? null : ComponentStorage<TStorage>;
 

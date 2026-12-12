@@ -88,7 +88,7 @@ export type WorldComponentAPI = {
   /**
    * `true` when an owning entity was written through the storage API since the last {@link clearDirty}.
    * A direct `storage.partitions` store does not set the bit. `refresh` does not clear it.
-   * @throws {WorldStateError} If the world was constructed without `dirtySlots: true`
+   * @throws {WorldStateError} If the world has not been initialized, or was constructed without `dirtySlots: true`
    * @throws {NotRegisteredError} If the component is not registered
    */
   isDirty<TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
@@ -97,7 +97,7 @@ export type WorldComponentAPI = {
   ): boolean;
   /**
    * Clear one entity's dirty bit, or every dirty bit of the component when `entity` is omitted.
-   * @throws {WorldStateError} If the world was constructed without `dirtySlots: true`
+   * @throws {WorldStateError} If the world has not been initialized, or was constructed without `dirtySlots: true`
    * @throws {NotRegisteredError} If the component is not registered
    */
   clearDirty<TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
@@ -105,13 +105,31 @@ export type WorldComponentAPI = {
     entity?: Entity,
   ): void;
   /**
-   * Entities with a dirty bit set. Not cleared by `refresh`. A borrowed iterator, like {@link getChanged}.
-   * @throws {WorldStateError} If the world was constructed without `dirtySlots: true`
+   * Entities with a dirty bit set, in ascending slot order. Not cleared by `refresh`.
+   * A borrowed iterator, like {@link getChanged}.
+   * @throws {WorldStateError} If the world has not been initialized, or was constructed without `dirtySlots: true`
    * @throws {NotRegisteredError} If the component is not registered
    */
   getDirty<TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
     component: Component<TValue, TStorage> | string,
   ): BorrowedEntityIterator;
+  /**
+   * Write owning entities whose dense numeric cells differ from `shadow` into `out`, in ascending slot order.
+   *
+   * `shadow` is one array per numeric column, in column order, each the same length as that column. String and
+   * object columns are not compared. A flat row-major word block uses `collectDirtyCells` instead
+   * (`slot * stride + word`). Does not allocate, does not read the sticky dirty bits, and does not require
+   * `dirtySlots`. Copy `shadow` from the columns after sending; this call leaves it unchanged.
+   * @returns How many handles were written at the front of `out`
+   * @throws {WorldStateError} If the world has not been initialized
+   * @throws {NotRegisteredError} If the component is not registered
+   * @throws {ArgumentError} If the component is capped, `shadow` does not match the columns, or `out` is too short
+   */
+  collectDirty<TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+    component: Component<TValue, TStorage> | string,
+    shadow: readonly ArrayLike<number>[],
+    out: { readonly length: number; [index: number]: number },
+  ): number;
   /**
    * Read a copy of an entity's component data (world-level guarded tier). Allocates one object per call; prefer
    * {@link readDataInto} in loops.

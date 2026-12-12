@@ -137,7 +137,10 @@ function constructComponentAPI(host: WorldApiHost): WorldComponentAPI {
     isDirty: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
       component: ComponentReference<TValue, TStorage>,
       entity: Entity,
-    ) => host.componentManager.getInstanceOrThrow(component).isDirty(entity),
+    ) => {
+      host.assertInitialized();
+      return host.componentManager.getInstanceOrThrow(component).isDirty(entity);
+    },
     clearDirty: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
       component: ComponentReference<TValue, TStorage>,
       entity?: Entity,
@@ -147,7 +150,18 @@ function constructComponentAPI(host: WorldApiHost): WorldComponentAPI {
     },
     getDirty: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
       component: ComponentReference<TValue, TStorage>,
-    ) => host.componentManager.getDirty(component),
+    ) => {
+      host.assertInitialized();
+      return host.componentManager.getDirty(component);
+    },
+    collectDirty: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+      component: ComponentReference<TValue, TStorage>,
+      shadow: readonly ArrayLike<number>[],
+      out: { readonly length: number; [index: number]: number },
+    ) => {
+      host.assertInitialized();
+      return host.componentManager.collectDirty(component, shadow, out);
+    },
     getData: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
       component: ComponentReference<TValue, TStorage>,
       entity: Entity,

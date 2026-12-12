@@ -98,4 +98,39 @@ export class SlotSet {
   clear(): void {
     this.count = 0;
   }
+
+  /** Arrange members into ascending slot order and rebuild the position index. */
+  orderBySlot(): void {
+    const count = this.count;
+    if (count < 2) return;
+    // Sort only the live prefix. A subarray view would allocate; the tail must stay unsorted.
+    const list = this.list;
+    for (let start = (count >> 1) - 1; start >= 0; start--) siftDown(list, start, count);
+    for (let end = count - 1; end > 0; end--) {
+      const root = list[0]!;
+      list[0] = list[end]!;
+      list[end] = root;
+      siftDown(list, 0, end);
+    }
+    const positions = this.positions;
+    for (let i = 0; i < count; i++) positions[list[i]!] = i;
+  }
+}
+
+/** Heap step for {@link SlotSet.orderBySlot}. `end` is exclusive. */
+function siftDown(list: EntityArray, start: number, end: number): void {
+  let root = start;
+  while (true) {
+    const left = (root << 1) + 1;
+    if (left >= end) return;
+    let swap = root;
+    if (list[swap]! < list[left]!) swap = left;
+    const right = left + 1;
+    if (right < end && list[swap]! < list[right]!) swap = right;
+    if (swap === root) return;
+    const tmp = list[root]!;
+    list[root] = list[swap]!;
+    list[swap] = tmp;
+    root = swap;
+  }
 }

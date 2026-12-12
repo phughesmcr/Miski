@@ -48,7 +48,7 @@ export type ComponentState = {
   readonly changed: SlotSet;
   /**
    * Sticky dirty slots for API writes, or `null` when disabled or the component is a tag.
-   * Not cleared by refresh. Direct `partitions` stores do not add to it.
+   * Not cleared by refresh. Direct `partitions` stores do not add to it; compare those with `collectDirty`.
    */
   readonly dirty: SlotSet | null;
   /** `true` when columns are capped (sparse) and rows must be mapped before a slot is written. */
