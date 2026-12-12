@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `world.components.define(spec)` registers a component from a schema object
+  after the world is constructed. Miski does not parse a schema file. Each
+  defined component gets its own column buffer, so views created with the
+  world stay valid. Define every such component before registering a query.
+  The world still needs at least one component in its constructor.
+
 ## 1.0.0-beta.5 — 2026-11-22
 
 - An invalid component, tag, relation or system spec throws a `SpecError`

@@ -7,6 +7,20 @@ import type { DynamicComponent, DynamicComponentInstance } from "@/types/compone
 import type { ComponentData, ComponentValue, SchemaOrNull } from "@/types/partitions.ts";
 
 /**
+ * A component known only when the program loads, such as a field list read from a file.
+ * Miski does not parse that file; the caller passes this object. Omit `schema` (or pass `null`) for a tag.
+ * A schema object is validated the same way as {@link Component}.
+ */
+export type RuntimeComponentSpec = {
+  /** Component name. Unique in the world, and subject to the same naming rule as {@link Component}. */
+  readonly name: string;
+  /** Column schema. A non-object value is rejected. */
+  readonly schema?: object | null;
+  /** Owner cap. `null` stores one row per world slot. */
+  readonly maxOwners?: number | null;
+};
+
+/**
  * The public Component management API.
  *
  * Component values are read and written at one of three tiers:
@@ -234,6 +248,18 @@ export type WorldComponentAPI = {
     entity: Entity,
     value: Partial<ComponentValue<TValue>>,
   ): void;
+  /**
+   * Register a component from a schema known only at load time.
+   * Existing column views stay valid. Call this before registering any query: a query's bitfield is sized to the
+   * component count at registration, and a later define would disagree with it.
+   * @param spec - Name and optional schema. This does not parse a schema file.
+   * @returns The component definition, usable with {@link add} like one passed to the world constructor
+   * @throws {SpecError} - If the spec is malformed
+   * @throws {AlreadyRegisteredError} - If `spec.name` is already registered in this world
+   * @throws {WorldStateError} - If a query is already registered, a prefab instantiate is on the stack, or the world
+   * is destroyed or in the error state
+   */
+  define(spec: RuntimeComponentSpec): DynamicComponent;
 };
 
 /** A function that gets the registered instances (or `undefined`) of an array of Components. @internal */

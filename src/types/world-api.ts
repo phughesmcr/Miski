@@ -8,6 +8,7 @@ export type { ComponentBundle, ComponentBundleEntryFor, ComponentBundleEntryInpu
 export type {
   ComponentInstanceGetter,
   QueryManagerDependencies,
+  RuntimeComponentSpec,
   WorldComponentAPI,
 } from "@/types/world-component-api.ts";
 export type { WorldEntityAPI } from "@/types/world-entity-api.ts";

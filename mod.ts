@@ -508,6 +508,7 @@ export type {
   QueryEntityList,
   QuerySpec,
   RegistryFromMaps,
+  RuntimeComponentSpec,
   Schema,
   SchemaComponentMap,
   SchemaOrNull,

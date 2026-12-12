@@ -79,10 +79,10 @@ export class WorldMutations {
   readonly #bundleAdded: DynamicComponentInstance[];
 
   /** Duplicate-detection scratch flags for bundle component instances */
-  readonly #bundleSeenComponents: Uint8Array;
+  #bundleSeenComponents: Uint8Array;
 
   /** 1 for component instances that are relation presence tags (managed only through world.relations) */
-  readonly #relationInstances: Uint8Array;
+  #relationInstances: Uint8Array;
 
   constructor(deps: WorldMutationsDeps) {
     this.#entityManager = deps.entityManager;
@@ -98,6 +98,17 @@ export class WorldMutations {
     this.#bundleAdded = [];
     this.#bundleSeenComponents = new Uint8Array(deps.componentCount);
     this.#relationInstances = new Uint8Array(deps.componentCount);
+  }
+
+  /** Grow scratch indexed by component instance id so a component defined later can be bundled. @internal */
+  ensureComponentCount(count: number): void {
+    if (count <= this.#bundleSeenComponents.length) return;
+    const seen = new Uint8Array(count);
+    seen.set(this.#bundleSeenComponents);
+    this.#bundleSeenComponents = seen;
+    const relations = new Uint8Array(count);
+    relations.set(this.#relationInstances);
+    this.#relationInstances = relations;
   }
 
   /** Mark a component instance as a relation presence tag, closing the generic add/remove paths to it. */

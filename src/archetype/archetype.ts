@@ -78,8 +78,8 @@ export class Archetype {
   /** Number of entities currently associated with this archetype */
   #populationCount: number;
 
-  /** The Archetype's Component Bitfield */
-  readonly bitfield: BooleanArray;
+  /** The Archetype's Component Bitfield. {@link widen} replaces it when the world defines another component. */
+  bitfield: BooleanArray;
 
   /** Cached add-component transition edges by component instance id */
   readonly addTransitions: Archetype[];
@@ -87,8 +87,11 @@ export class Archetype {
   /** The components associated with this archetype */
   readonly components: DynamicComponentInstance[];
 
-  /** The Archetype's unique identifier */
-  readonly id: string;
+  /**
+   * The Archetype's unique identifier (its bitfield words). {@link widen} updates it when the bitfield grows,
+   * and the graph rekeys its registry.
+   */
+  id: string;
 
   /**
    * Creation order within its {@link ArchetypeManager}; query archetype lists stay sorted by it.
@@ -164,6 +167,25 @@ export class Archetype {
     this.#transitionCapacity = Math.max(transitionCapacity, bitfield.size ?? 0, components.length);
     this.addTransitions = new Array(this.#transitionCapacity);
     this.removeTransitions = new Array(this.#transitionCapacity);
+  }
+
+  /**
+   * Grow the component bitfield and the transition-edge arrays to `count` ids.
+   * Bits already set stay set. The candidate cache is dropped: query bitfields of the old width would not match.
+   * @internal
+   */
+  widen(count: number): void {
+    if (count > this.bitfield.size) {
+      const next = new BooleanArray(count);
+      this.bitfield.forEachTruthy((index) => {
+        next.set(index, true);
+      });
+      this.bitfield = next;
+      this.id = next.buffer.toString();
+      this.#candidateCache.clear();
+    }
+    if (this.addTransitions.length < count) this.addTransitions.length = count;
+    if (this.removeTransitions.length < count) this.removeTransitions.length = count;
   }
 
   /**

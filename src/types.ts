@@ -70,6 +70,7 @@ export type {
   ComponentBundleEntryInput,
   ComponentInstanceGetter,
   QueryManagerDependencies,
+  RuntimeComponentSpec,
   WorldAPIResult,
   WorldComponentAPI,
   WorldContext,

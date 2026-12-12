@@ -4,6 +4,7 @@ import { $_COMPONENT_ID_KEY } from "@/constants.ts";
 import { type EntityArray, packEntity, type PackSlot } from "@/entity/entity.ts";
 import { SlotPackIteratorPool } from "@/entity/pooled-entity-iterator.ts";
 import {
+  AlreadyRegisteredError,
   ComponentDataError,
   componentDisplayName,
   EntityNotFoundError,
@@ -91,6 +92,8 @@ export class ComponentManager {
   #nextWorldRevision: () => number;
   /** Canonical entity liveness check supplied by the owning world. */
   #isActive: (entity: Entity) => boolean;
+  /** Packs a live slot. Kept so {@link define} can build the same callbacks as the constructor. */
+  #packSlot: PackSlot;
   /** Tracking callbacks used by rollback restore (allocated once). */
   readonly #snapshotHooks: ComponentSnapshotRestoreHooks = {
     ownerFlags: (state) => this.#ownerFlags(state),
@@ -121,6 +124,7 @@ export class ComponentManager {
     this.#nextWorldRevision = nextWorldRevision;
     this.#iterators = new SlotPackIteratorPool(packSlot);
     this.#isActive = isActive;
+    this.#packSlot = packSlot;
     this.#registryByName = Object.create(null);
     this.#publicRegistry = {};
     this.#states = [];
@@ -194,6 +198,60 @@ export class ComponentManager {
   #bumpRevision(state: ComponentState): void {
     state.revision++;
     state.lastChangedRevision = this.#nextWorldRevision();
+  }
+
+  /**
+   * Register a component that was not in the world's construction list.
+   * Its columns live in a new buffer, so views created with the world stay put. The caller widens archetype
+   * bitfields to {@link count} afterwards.
+   * @throws {AlreadyRegisteredError} If the name is already registered in this world
+   * @internal
+   */
+  define(component: DynamicComponent): DynamicComponentInstance {
+    if (this.#registryByName[component.name] !== undefined) {
+      throw new AlreadyRegisteredError(`Component "${component.name}" is already registered.`);
+    }
+    const id = this.#states.length;
+    const bytes = getComponentStorageSize(component, this.#capacity);
+    // A separate buffer: appending to the world's buffer is not required, and a full buffer must not move old views.
+    const size = roundUpToMultiple(Math.max(bytes, this.#capacity), this.#capacity);
+    const buffer = new PartitionedBuffer(size, this.#capacity);
+    const state = createComponentState(component, id, this.#capacity, buffer, {
+      packSlot: this.#packSlot,
+      isEntityActive: this.#isActive,
+      has: (entity) => this.#entityOwnsInstanceId(id, entity),
+      markChanged: (entity) => this.#markInstanceIdChanged(id, entity),
+      markSlotChanged: (slot) => {
+        const defined = this.#states[id];
+        if (defined !== undefined && defined.ownerFlags?.[slot] === 1) this.#markChanged(defined, slot);
+      },
+      getRevision: () => this.#states[id]?.revision ?? 0,
+    });
+    this.#states.push(state);
+    if (state.sideKeys.length > 0) this.#sideStates.push(state);
+    this.#registryByName[component.name] = state.instance;
+    this.#publicRegistry = Object.freeze({ ...this.#registryByName });
+    this.#indexInstance(component, state.instance);
+    return state.instance;
+  }
+
+  /** Index a newly registered instance by definition id, falling back to the map when the offset span is too wide. */
+  #indexInstance(component: DynamicComponent, instance: DynamicComponentInstance): void {
+    const byOffset = this.#registryByIdOffset;
+    if (byOffset === null) {
+      this.#registryByComponent!.set(component, instance);
+      return;
+    }
+    const index = component[$_COMPONENT_ID_KEY] - this.#idBase;
+    if (index >= 0 && index < byOffset.length + 128) {
+      while (byOffset.length <= index) byOffset.push(undefined);
+      byOffset[index] = instance;
+      return;
+    }
+    const map = new Map<DynamicComponent, DynamicComponentInstance>();
+    for (const state of this.#states) map.set(state.instance.type, state.instance);
+    this.#registryByComponent = map;
+    this.#registryByIdOffset = null;
   }
 
   /** @returns the number of components registered */

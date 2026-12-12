@@ -15,12 +15,14 @@ import { ArchetypeQueryIterators } from "@/query/query-iterators.ts";
 import { QueryManager } from "@/query/query-manager.ts";
 import { RelationManager, type RelationManagerSnapshot } from "@/relation/relation-manager.ts";
 import { SystemManager } from "@/system/system-manager.ts";
-import type { Component } from "@/component/component.ts";
+import { Component } from "@/component/component.ts";
 import type { ComponentInstance } from "@/component/component-instance.ts";
 import { type Query, queryInternals } from "@/query/query.ts";
 import type { DynamicComponent } from "@/types/component.ts";
 import type { ComponentData, SchemaOrNull } from "@/types/partitions.ts";
 import type {
+  QueryManagerDependencies,
+  RuntimeComponentSpec,
   WorldAPIResult,
   WorldComponentAPI,
   WorldEntityAPI,
@@ -72,6 +74,11 @@ export class World {
   readonly #mutations: WorldMutations;
 
   readonly #queryManager: QueryManager;
+
+  /** Live component count for queries registered after `components.define`. */
+  readonly #queryDependencies: QueryManagerDependencies;
+
+  readonly #prefabs: PrefabSpawner;
 
   /** Pooled iterators behind the archetype query views */
   readonly #archetypeQueryIterators: ArchetypeQueryIterators;
@@ -336,13 +343,14 @@ export class World {
 
     this.#archetypeManager = new ArchetypeManager(capacity, components.length, packSlot);
 
+    this.#queryDependencies = {
+      getInstances: (array: DynamicComponent[] | Readonly<DynamicComponent[]>) =>
+        this.#componentManager.getInstances(array),
+      componentCount: this.#componentManager.count,
+      isInitialized: () => this.#state === "initialized",
+    };
     this.#queryManager = new QueryManager(
-      {
-        getInstances: (array: DynamicComponent[] | Readonly<DynamicComponent[]>) =>
-          this.#componentManager.getInstances(array),
-        componentCount: this.#componentManager.count,
-        isInitialized: () => this.#state === "initialized",
-      },
+      this.#queryDependencies,
       capacity,
       this.#archetypeManager,
     );
@@ -428,12 +436,13 @@ export class World {
       queryManager: this.#queryManager,
       systemManager: this.#systemManager,
       mutations: this.#mutations,
-      prefabs: new PrefabSpawner({
+      prefabs: this.#prefabs = new PrefabSpawner({
         entityManager: this.#entityManager,
         componentManager: this.#componentManager,
         componentCount: components.length,
         mutations: this.#mutations,
       }),
+      defineComponent: (spec) => this.#defineComponent(spec),
       getComponentEntityData: (component, entity) => this.#getComponentEntityData(component, entity),
       readComponentEntityData: (component, entity) => this.#readComponentEntityData(component, entity),
       readComponentEntityDataInto: (component, entity, out) =>
@@ -448,6 +457,26 @@ export class World {
     this.components = APIs.components;
     this.entities = APIs.entities;
     this.systems = APIs.systems;
+  }
+
+  /**
+   * Register a component that was not in the construction list.
+   * Refuses once a query exists: query bitfields are sized to the count at registration and cannot grow.
+   */
+  #defineComponent(spec: RuntimeComponentSpec): DynamicComponent {
+    if (this.#state === "error") throw this.#stateError("World has encountered an error");
+    if (this.#state === "destroyed") throw new WorldStateError("World has already been destroyed");
+    if (this.#queryManager.instancesByID.size > 0) {
+      throw new WorldStateError("Define components before registering queries.");
+    }
+    const component = new Component(spec as never) as DynamicComponent;
+    this.#componentManager.define(component);
+    const count = this.#componentManager.count;
+    this.#archetypeManager.ensureComponentCount(count);
+    this.#mutations.ensureComponentCount(count);
+    this.#prefabs.ensureComponentCount(count);
+    this.#queryDependencies.componentCount = count;
+    return component;
   }
 
   /** The World's current state */

@@ -6,12 +6,13 @@ import type { EntityManager } from "@/entity/entity-manager.ts";
 import type { QueryManager } from "@/query/query-manager.ts";
 import type { SystemManager } from "@/system/system-manager.ts";
 import type { Query } from "@/query/query.ts";
-import type { DynamicComponent } from "@/types/component.ts";
+import type { DynamicComponent, DynamicComponentInstance } from "@/types/component.ts";
 import type { Entity, QueryEntityList, SlotIndex } from "@/entity/entity.ts";
 import type { ComponentData, ComponentValue, SchemaOrNull } from "@/types/partitions.ts";
 import type {
   ComponentBundle,
   ComponentBundleEntryInput,
+  RuntimeComponentSpec,
   WorldAPIResult,
   WorldComponentAPI,
   WorldEntityAPI,
@@ -83,6 +84,7 @@ export type WorldApiHost = {
   copyEntityList(list: QueryEntityList): Entity[];
   queryArchetypeEntered(query: Query): IterableIterator<Entity>;
   queryArchetypeExited(query: Query): IterableIterator<Entity>;
+  defineComponent(spec: RuntimeComponentSpec): DynamicComponent;
 };
 
 /** Build the public World API objects from a host. */
@@ -96,8 +98,12 @@ export function constructWorldAPIs(host: WorldApiHost): WorldAPIResult {
 
 function constructComponentAPI(host: WorldApiHost): WorldComponentAPI {
   return {
-    count: host.componentManager.count,
-    registry: host.componentManager.registry,
+    get count(): number {
+      return host.componentManager.count;
+    },
+    get registry(): Readonly<Record<string, DynamicComponentInstance>> {
+      return host.componentManager.registry;
+    },
     add: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
       component: ComponentReference<TValue, TStorage>,
       entity: Entity,
@@ -193,6 +199,7 @@ function constructComponentAPI(host: WorldApiHost): WorldComponentAPI {
       // ComponentValue<T> values are always numeric; storage internals speak plain numbers.
       host.setComponentEntityData(component, entity, value as ComponentDataInput<TValue>);
     },
+    define: (spec: RuntimeComponentSpec): DynamicComponent => host.defineComponent(spec),
   };
 }
 

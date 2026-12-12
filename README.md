@@ -228,7 +228,16 @@ their world.
 ### :ice_cream: Components
 
 The ingredients. Data (or tag) shapes registered on a world. Create once; reuse
-across as many worlds as you like.
+across as many worlds as you like. A schema known only at load time (a field
+list the caller already parsed; Miski does not read the file) can be
+registered afterwards. The constructor still needs at least one component:
+
+```ts
+const health = world.components.define({ name: "health", schema: { hp: Int32Array } });
+```
+
+Call `define` before any query is registered. A malformed spec throws
+`SpecError`; a repeated name throws `AlreadyRegisteredError`.
 
 ```ts
 // Data component — schema picks the typed array; alias without *Constructor noise

@@ -15,6 +15,7 @@ import {
   formatComponentNotRegistered,
   maxOwnersError,
   NotRegisteredError,
+  WorldStateError,
 } from "@/errors.ts";
 import { QueryEntityResult } from "@/query/query-result.ts";
 import type { ComponentBundleEntryInput } from "@/types/component-bundle.ts";
@@ -75,11 +76,11 @@ type OverrideStaging = {
 export class PrefabSpawner {
   readonly #entityManager: EntityManager;
   readonly #componentManager: ComponentManager;
-  readonly #componentCount: number;
+  #componentCount: number;
   readonly #mutations: PrefabSpawnerDeps["mutations"];
 
-  /** Compiled plans; weak so discarded prefabs do not outlive their last use. */
-  readonly #plans: WeakMap<Prefab, PrefabPlan> = new WeakMap();
+  /** Compiled plans; weak so discarded prefabs do not outlive their last use. Replaced when the registry grows. */
+  #plans: WeakMap<Prefab, PrefabPlan> = new WeakMap();
 
   /** Override staging by nesting depth (allocated on first use). */
   readonly #staging: OverrideStaging[] = [];
@@ -91,6 +92,21 @@ export class PrefabSpawner {
     this.#componentManager = deps.componentManager;
     this.#componentCount = deps.componentCount;
     this.#mutations = deps.mutations;
+  }
+
+  /**
+   * Drop compiled plans and idle staging after the registry grows. A plan's index array is sized to the old count.
+   * @throws {WorldStateError} - If called while an instantiate is on the stack
+   * @internal
+   */
+  ensureComponentCount(count: number): void {
+    if (count <= this.#componentCount) return;
+    if (this.#depth !== 0) {
+      throw new WorldStateError("Cannot define a component while a prefab is instantiating.");
+    }
+    this.#componentCount = count;
+    this.#plans = new WeakMap();
+    this.#staging.length = 0;
   }
 
   /**

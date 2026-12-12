@@ -86,6 +86,11 @@ export class ArchetypeManager {
     return this.#graph.root;
   }
 
+  /** Grow archetype bitfields so component instance ids below `count` can be added. @internal */
+  ensureComponentCount(count: number): void {
+    this.#graph.ensureComponentCount(count);
+  }
+
   /** Number of registered archetypes. @internal */
   get archetypeCount(): number {
     return this.#graph.count;

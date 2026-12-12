@@ -24,7 +24,7 @@ export class ArchetypeGraph {
   #count: number = 0;
 
   readonly #capacity: number;
-  readonly #componentCount: number;
+  #componentCount: number;
   readonly #packSlot: PackSlot;
   readonly #positions: EntityArray;
   readonly #clock: ArchetypeClock;
@@ -49,6 +49,25 @@ export class ArchetypeGraph {
     this.#positions = positions;
     this.#clock = clock;
     this.root = this.#create([], new BooleanArray(componentCount));
+  }
+
+  /**
+   * Grow every archetype's bitfield and transition slots to `count` component ids.
+   * Rekeys the registry when a bitfield's word string changes. No-op when `count` is already covered.
+   * @internal
+   */
+  ensureComponentCount(count: number): void {
+    if (count <= this.#componentCount) return;
+    for (let i = 0; i < this.#count; i++) {
+      const archetype = this.#archetypes[i]!;
+      const previous = archetype.id;
+      archetype.widen(count);
+      if (previous !== archetype.id) {
+        this.registry.delete(previous);
+        this.registry.set(archetype.id, archetype);
+      }
+    }
+    this.#componentCount = count;
   }
 
   /** Number of registered archetypes. */

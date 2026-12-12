@@ -15,6 +15,7 @@ Runtime tests live in `*.test.ts` files and run via `deno test` (see `deno.json`
 | `schema_hash.test.ts` | `compileComponentSchema` / `componentSchemaHash`: key-order stability, tags and `maxOwners` in the hash, no component identities allocated, shared bootstrap validation |
 | `module_graph.test.ts` | Forbidden import coupling edges |
 | `component_integrity.test.ts` | Guarded identities, numeric writes and `canonicalizeStoredValue`, reserved schema fields, capped defaults, invalid and inherited-key payloads, inactive / unregistered / tag / non-owner access, batch add and remove atomicity, `getInstanceOrThrow`, raw storage as an unguarded escape hatch |
+| `runtime_components.test.ts` | `components.define` after construction: entities, queries, prefabs, stable column views, a bitfield wider than one word, a save round-trip, malformed specs, duplicate names, and define refused once a query is registered |
 | `component_field_types.test.ts` | `field.*` bool / enum / entity / string / object fields: layout, defaults, validation, proxy, rollback, checkpoints, copy |
 | `world_integrity.test.ts` | Atomic spawn/checkpoints, historical exits, rollback identities, slot bounds |
 | `world_lifecycle_integrity.test.ts` | Async readiness, teardown concurrency, failure cleanup, `await using` disposal during destroy, in-flight init and failed init, a failed refresh blocking lifecycle APIs, `onReady` after destroy |
