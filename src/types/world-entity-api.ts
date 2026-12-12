@@ -31,6 +31,28 @@ export type WorldEntityAPI = {
   createOrThrow<const TBundle extends readonly ComponentBundleEntryInput[] = readonly []>(
     bundle?: TBundle & ComponentBundle<TBundle>,
   ): Entity;
+  /**
+   * Occupy an exact free slot, including one `reservedSlots` keeps from {@link create}. Ignores the reuse veto and
+   * does not move the next-fit cursor. An optional bundle is attached atomically, as in {@link create}.
+   * @param slot - Raw slot index in `[0, capacity)`
+   * @throws {ArgumentError} - If `slot` is out of range or already live
+   * @throws {NotRegisteredError | ArgumentError | CapacityError | ComponentDataError} - If the bundle is invalid or
+   * exceeds a component's owner cap
+   */
+  createAt<const TBundle extends readonly ComponentBundleEntryInput[] = readonly []>(
+    slot: SlotIndex,
+    bundle?: TBundle & ComponentBundle<TBundle>,
+  ): Entity;
+  /**
+   * Skip free slots while `veto` returns `true`, or pass `null` to clear it. {@link create} and prefab instantiation
+   * consult it; {@link createAt} does not. The predicate is not saved or rolled back: the caller owns any clock.
+   * It runs inside allocation, for each free slot the search reaches, and may be asked about the same slot more than
+   * once in a call (`instantiateMany` checks the slots fit before taking them, and {@link getAvailableCount} asks it
+   * about every free slot), so keep it pure and allocation-free when spawns are on a hot path.
+   * It must not change the world: creating, destroying, adding or removing components, instantiating a prefab,
+   * rolling back or loading inside it throws a `WorldStateError`. Reads are fine.
+   */
+  setReuseVeto(veto: ((slot: number) => boolean) | null): void;
   /** Destroy an entity */
   destroy(entity: Entity): void;
   /**
@@ -40,7 +62,10 @@ export type WorldEntityAPI = {
   getActive(startSlot?: SlotIndex, endSlot?: SlotIndex): BorrowedEntityIterator;
   /** Get the number of active entities */
   getActiveCount(): number;
-  /** Get the number of available entities */
+  /**
+   * Get the number of slots `create` can still issue (reserved and vetoed slots excluded). O(1) without a veto; with
+   * one it asks the veto about every free slot. `create` does not call this: it takes a slot or returns `undefined`.
+   */
   getAvailableCount(): number;
   /** Check if an entity is active (its slot is live and its generation matches) */
   isActive(entity: Entity): boolean;

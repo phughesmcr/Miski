@@ -102,10 +102,11 @@ export class PrefabSpawner {
     overrides: readonly ComponentBundleEntryInput[] | undefined,
     throwOnCapacity: boolean,
   ): Entity | undefined {
+    this.#entityManager.assertNotInReuseVeto();
     const staging = this.#enter();
     try {
       const plan = this.#preflight(prefab, overrides, 1, throwOnCapacity, staging);
-      return plan === undefined ? undefined : this.#commit(plan, staging, 1, undefined);
+      return plan === undefined ? undefined : this.#commit(plan, staging, 1, undefined, throwOnCapacity);
     } finally {
       this.#leave(staging);
     }
@@ -125,6 +126,7 @@ export class PrefabSpawner {
     if (!Number.isInteger(count) || count < 0) {
       throw new ArgumentError(`Prefab instance count ${count} must be a non-negative integer.`);
     }
+    this.#entityManager.assertNotInReuseVeto();
     const staging = this.#enter();
     try {
       const plan = this.#preflight(prefab, overrides, count, throwOnCapacity, staging);
@@ -132,7 +134,8 @@ export class PrefabSpawner {
       const list = staging.list ??= new QueryEntityResult(this.#entityManager.capacity);
       list.clear();
       list.reserve(count);
-      this.#commit(plan, staging, count, list);
+      // A veto that changed its mind since the preflight can still leave too few slots; that undoes every instance.
+      if (this.#commit(plan, staging, count, list, throwOnCapacity) === undefined && count !== 0) return undefined;
       return list;
     } finally {
       this.#leave(staging);
@@ -221,17 +224,22 @@ export class PrefabSpawner {
       if ((extra.type.maxOwners ?? 0) !== 0) this.#preflightCap(extra, count);
     }
 
-    const available = this.#entityManager.getAvailableCount();
-    if (available < count) {
+    // One instance takes its slot directly in #commit. Several need every slot up front, all or nothing; this check
+    // is O(1) without a veto and stops at the `count`th eligible slot with one.
+    if (count > 1 && !this.#entityManager.hasAvailable(count)) {
       if (!throwOnCapacity) return undefined;
-      const capacity = this.#entityManager.capacity;
-      throw new CapacityError(
-        count === 1 ?
-          `World is at capacity (${capacity} entities).` :
-          `World capacity cannot fit ${count} prefab instances (${available} of ${capacity} slots free).`,
-      );
+      throw this.#capacityError(count);
     }
     return plan;
+  }
+
+  #capacityError(count: number): Error {
+    const capacity = this.#entityManager.capacity;
+    return new CapacityError(
+      count === 1 ?
+        `World is at capacity (${capacity} entities).` :
+        `World capacity cannot fit ${count} prefab instances (${this.#entityManager.getAvailableCount()} of ${capacity} slots free).`,
+    );
   }
 
   #preflightCap(instance: DynamicComponentInstance, count: number): void {
@@ -270,15 +278,17 @@ export class PrefabSpawner {
   }
 
   /**
-   * Create `count` preflighted instances. Only an unexpected internal failure can throw here; it removes every
-   * instance this call created before rethrowing.
-   * @returns the last entity created
+   * Create `count` preflighted instances. Running out of slots, or an unexpected internal failure, removes every
+   * instance this call created; a full world then throws a {@link CapacityError} or, without `throwOnCapacity`,
+   * returns `undefined`.
+   * @returns the last entity created, or `undefined` when the world filled up
    */
   #commit(
     plan: PrefabPlan,
     staging: OverrideStaging,
     count: number,
     list: QueryEntityResult | undefined,
+    throwOnCapacity: boolean,
   ): Entity | undefined {
     const entityManager = this.#entityManager;
     const componentManager = this.#componentManager;
@@ -296,7 +306,12 @@ export class PrefabSpawner {
     let pending: Entity | undefined;
     try {
       for (let n = 0; n < count; n++) {
-        const entity = entityManager.create()!;
+        const entity = entityManager.create();
+        if (entity === undefined) {
+          if (throwOnCapacity) throw this.#capacityError(count);
+          this.#discardCommitted(list, last, added, total);
+          return undefined;
+        }
         pending = entity;
         const slot = entityIndex(entity);
         for (let i = 0; i < instanceCount; i++) {
@@ -321,16 +336,27 @@ export class PrefabSpawner {
       }
     } catch (error) {
       if (pending !== undefined) mutations.discardCreatedEntity(pending, added, total);
-      if (list !== undefined) {
-        for (let i = 0; i < list.count; i++) mutations.discardCreatedEntity(list.entities[i]! as Entity, added, total);
-        list.clear();
-      } else if (last !== undefined) {
-        mutations.discardCreatedEntity(last, added, total);
-      }
+      this.#discardCommitted(list, last, added, total);
       throw error;
     } finally {
       for (let i = 0; i < total; i++) added[i] = undefined as unknown as DynamicComponentInstance;
     }
     return last;
+  }
+
+  /** Remove every instance a failed {@link #commit} finished. */
+  #discardCommitted(
+    list: QueryEntityResult | undefined,
+    last: Entity | undefined,
+    added: DynamicComponentInstance[],
+    total: number,
+  ): void {
+    const mutations = this.#mutations;
+    if (list !== undefined) {
+      for (let i = 0; i < list.count; i++) mutations.discardCreatedEntity(list.entities[i]! as Entity, added, total);
+      list.clear();
+    } else if (last !== undefined) {
+      mutations.discardCreatedEntity(last, added, total);
+    }
   }
 }
