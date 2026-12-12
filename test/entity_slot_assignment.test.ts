@@ -1,6 +1,21 @@
 /// <reference lib="deno.ns" />
 
-import { ArgumentError, asSlotIndex, entityGeneration, entityIndex, SpecError, World } from "../mod.ts";
+import {
+  ArgumentError,
+  asSlotIndex,
+  CapacityError,
+  createEcsWorld,
+  type Entity,
+  entityGeneration,
+  entityIndex,
+  loadWorld,
+  Prefab,
+  saveWorld,
+  SpecError,
+  World,
+  WorldRollbackScope,
+  WorldStateError,
+} from "../mod.ts";
 import { tagComponent, vec2Component } from "./fixtures.ts";
 import { assert, assertEquals, assertStrictEquals, assertThrows } from "./helpers.ts";
 
@@ -130,4 +145,128 @@ Deno.test("slot options reject a malformed reserved band or policy", () => {
     SpecError,
     "slotPolicy",
   );
+});
+
+Deno.test("a reuse veto that changes the world throws a WorldStateError and leaves allocation intact", async () => {
+  const world = await openWorld();
+  const live = world.entities.createOrThrow([[marker]]);
+  const prefab = new Prefab({ name: "vetoPrefab", components: [[marker]] });
+  const attempts: Array<() => unknown> = [
+    () => world.entities.create(),
+    () => world.entities.create([[marker]]),
+    () => world.entities.createAt(asSlotIndex(6)),
+    () => world.entities.destroy(live),
+    () => world.components.add(position, live, { x: 1, y: 1 }),
+    () => world.components.remove(marker, live),
+    () => world.entities.instantiate(prefab),
+    () => world.entities.instantiateMany(prefab, 2),
+    () => world.entities.setReuseVeto(null),
+  ];
+  for (let i = 0; i < attempts.length; i++) {
+    let reads = 0;
+    world.entities.setReuseVeto(() => {
+      reads += world.entities.getActiveCount();
+      attempts[i]!();
+      return false;
+    });
+    assertThrows(() => world.entities.create([[marker]]), WorldStateError, "reuse veto must not change the world");
+    assert(reads > 0, `attempt ${i}: the veto may still read the world`);
+    world.entities.setReuseVeto(null);
+    assertStrictEquals(world.entities.getActiveCount(), 1, `attempt ${i}: nothing was created or destroyed`);
+    assert(world.entities.isActive(live), `attempt ${i}: the live entity survives`);
+    assert(!world.components.has(position, live), `attempt ${i}: no component was added`);
+  }
+  const next = world.entities.createOrThrow([[marker]]);
+  assert(entityIndex(next) !== entityIndex(live), "the next create takes a fresh slot");
+  assertStrictEquals(world.entities.getActiveCount(), 2, "two distinct live entities");
+  await world.destroy();
+});
+
+Deno.test("a throwing reuse veto does not leave the world locked", async () => {
+  const world = await openWorld();
+  world.entities.setReuseVeto(() => {
+    throw new Error("veto failed");
+  });
+  assertThrows(() => world.entities.create(), Error, "veto failed");
+  world.entities.setReuseVeto(null);
+  const entity = world.entities.createOrThrow([[marker]]);
+  world.entities.destroy(entity);
+  await world.destroy();
+});
+
+Deno.test("bundle create and prefab spawns take reserved and vetoed slots directly and report a full world", async () => {
+  const world = await openWorld({ reservedSlots: 2 });
+  world.entities.setReuseVeto((slot) => slot === 7);
+  const prefab = new Prefab({ name: "fillPrefab", components: [[marker]] });
+  const created: Entity[] = [];
+  created.push(world.entities.createOrThrow([[marker]]));
+  created.push(world.entities.instantiateOrThrow(prefab));
+  const many = world.entities.instantiateManyOrThrow(prefab, 2);
+  for (let i = 0; i < many.count; i++) created.push(many.entities[i]! as Entity);
+  assertEquals(
+    created.map((entity) => entityIndex(entity)),
+    [2, 3, 4, 5],
+    "slots past the band, in order",
+  );
+  assertStrictEquals(world.entities.getAvailableCount(), 1, "slot 6 is left; 7 is vetoed");
+  assertStrictEquals(world.entities.instantiateMany(prefab, 2), undefined, "two do not fit");
+  assertThrows(() => world.entities.instantiateManyOrThrow(prefab, 2), CapacityError, "1 of 8 slots free");
+  assertStrictEquals(world.entities.getActiveCount(), 4, "a failed instantiateMany creates nothing");
+  assertStrictEquals(entityIndex(world.entities.createOrThrow([[marker]])), 6, "the last eligible slot");
+  assertStrictEquals(world.entities.create([[marker]]), undefined, "create(bundle) reports full");
+  assertThrows(() => world.entities.createOrThrow([[marker]]), CapacityError, "at capacity");
+  assertStrictEquals(world.entities.instantiate(prefab), undefined, "instantiate reports full");
+  assertThrows(() => world.entities.instantiateOrThrow(prefab), CapacityError, "at capacity");
+  assertStrictEquals(world.entities.getActiveCount(), 5, "full attempts create nothing");
+  await world.destroy();
+});
+
+Deno.test("the available count follows the reserved band through createAt, rollback and load", async () => {
+  const reservedSlots = 3;
+  const world = await openWorld({ reservedSlots });
+  const expectAvailable = (target: World, label: string) => {
+    let above = 0;
+    for (const entity of target.entities.getActive()) if (entityIndex(entity) >= reservedSlots) above++;
+    assertStrictEquals(target.entities.getAvailableCount(), 8 - reservedSlots - above, label);
+  };
+  world.entities.createAt(asSlotIndex(0));
+  world.entities.createAt(asSlotIndex(2), [[marker]]);
+  const ordinary = world.entities.createOrThrow();
+  expectAvailable(world, "after createAt and create");
+  const scope = new WorldRollbackScope(world);
+  world.entities.createAt(asSlotIndex(1));
+  world.entities.destroy(ordinary);
+  world.entities.createOrThrow([[marker]]);
+  expectAvailable(world, "inside the rollback scope");
+  scope.restore();
+  expectAvailable(world, "after rollback");
+  assertStrictEquals(world.entities.getAvailableCount(), 4, "slots 4..7 are free past the band");
+  const bytes = saveWorld(world);
+  const target = await openWorld({ reservedSlots });
+  target.entities.createAt(asSlotIndex(1));
+  loadWorld(target, bytes);
+  expectAvailable(target, "after load");
+  assertStrictEquals(target.entities.createAt(asSlotIndex(1)) !== undefined, true, "slot 1 is free after load");
+  expectAvailable(target, "after createAt on the loaded world");
+  await world.destroy();
+  await target.destroy();
+});
+
+Deno.test("createEcsWorld forwards reservedSlots and slotPolicy to its World", async () => {
+  const ecs = createEcsWorld({
+    capacity: 8,
+    components: { Position: { x: Float32Array } },
+    reservedSlots: 2,
+    slotPolicy: "lowest-free",
+  });
+  await ecs.init();
+  const first = ecs.spawnOrThrow({ Position: { x: 1 } });
+  const second = ecs.spawnOrThrow({ Position: { x: 2 } });
+  assertStrictEquals(entityIndex(first), 2, "the reserved band is skipped");
+  ecs.world.entities.destroy(first);
+  const third = ecs.spawnOrThrow({ Position: { x: 3 } });
+  assertStrictEquals(entityIndex(third), 2, "lowest-free reissues the smallest hole");
+  assertStrictEquals(entityIndex(second), 3, "second slot");
+  assertThrows(() => createEcsWorld({ capacity: 8, components: {}, reservedSlots: 9 }), SpecError, "reservedSlots");
+  await ecs.world.destroy();
 });

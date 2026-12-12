@@ -1,4 +1,4 @@
-import { ArgumentError, EntityNotFoundError, formatEntityNotActive, SpecError } from "@/errors.ts";
+import { ArgumentError, EntityNotFoundError, formatEntityNotActive, SpecError, WorldStateError } from "@/errors.ts";
 import {
   asSlotIndex,
   createEntityArray,
@@ -36,6 +36,22 @@ export class EntityManager {
   readonly #activeIterators = new EntityIteratorPool(true);
 
   readonly #capacity: number;
+
+  /** The caller's reuse veto, or `null`. The allocator calls {@link #guardedVeto}, which wraps it. */
+  #veto: ((slot: number) => boolean) | null = null;
+
+  /** How many veto calls are running; while non-zero, create, destroy and restore throw. */
+  #vetoDepth = 0;
+
+  /** Runs {@link #veto} with the reentrancy guard raised. Built once, so installing a veto allocates nothing per call. */
+  readonly #guardedVeto = (slot: number): boolean => {
+    this.#vetoDepth++;
+    try {
+      return this.#veto!(slot);
+    } finally {
+      this.#vetoDepth--;
+    }
+  };
 
   /**
    * Create a new EntityManager
@@ -76,10 +92,14 @@ export class EntityManager {
    * Create a new entity.
    * The allocator policy chooses the slot (default next-fit; see {@link SlotAllocator}). Reserved slots and slots a
    * reuse veto rejects are skipped. Next-fit reissues a freed slot only after it has swept past every other eligible
-   * slot, so handle generations wrap only after about 32,768 x (eligible free slots) creations.
+   * slot, so handle generations wrap only after about 32,768 x (eligible free slots) creations. Callers that need one
+   * slot call this and treat `undefined` as full, rather than counting first ({@link getAvailableCount} is O(capacity)
+   * with a veto).
    * @returns The new packed {@link Entity}, or `undefined` if no eligible slot is free
+   * @throws {WorldStateError} - If called from inside the reuse veto
    */
   create(): Entity | undefined {
+    if (this.#vetoDepth !== 0) throw this.#reentrantVetoError();
     const slot = this.#slots.acquire();
     if (slot === -1) {
       return undefined;
@@ -94,6 +114,7 @@ export class EntityManager {
    * @throws {ArgumentError} - If `slot` is out of range or already live
    */
   createAt(slot: number): Entity {
+    if (this.#vetoDepth !== 0) throw this.#reentrantVetoError();
     const reason = this.#unclaimable(slot);
     if (reason !== null) throw new ArgumentError(reason);
     this.#slots.acquireAt(slot);
@@ -111,9 +132,29 @@ export class EntityManager {
   /**
    * Install a reuse veto, or `null` to clear it. `true` makes {@link create} skip that slot. {@link createAt} ignores
    * it. The predicate is not part of rollback or save state; a caller that wants a delay owns the clock.
+   * It must not change the world: create, createAt, destroy, restore and setReuseVeto throw a
+   * {@link WorldStateError} while it runs (see {@link assertNotInReuseVeto}).
    */
   setReuseVeto(veto: ((slot: number) => boolean) | null): void {
-    this.#slots.setReuseVeto(veto);
+    if (this.#vetoDepth !== 0) throw this.#reentrantVetoError();
+    this.#veto = veto;
+    this.#slots.setReuseVeto(veto === null ? null : this.#guardedVeto);
+  }
+
+  /**
+   * Throw when called from inside the reuse veto. Every world mutation entry point calls this first, so a veto that
+   * tries to change the world fails before anything is staged.
+   * @throws {WorldStateError} - While the reuse veto is running
+   */
+  assertNotInReuseVeto(): void {
+    if (this.#vetoDepth !== 0) throw this.#reentrantVetoError();
+  }
+
+  #reentrantVetoError(): Error {
+    return new WorldStateError(
+      "The reuse veto must not change the world: it runs inside entity allocation, so it cannot create, destroy or " +
+        "restore entities, add or remove components, or replace the veto.",
+    );
   }
 
   /** Policy {@link create} uses. */
@@ -147,6 +188,7 @@ export class EntityManager {
    * @throws {EntityNotFoundError} - If the entity is not alive
    */
   destroy(entity: Entity): void {
+    if (this.#vetoDepth !== 0) throw this.#reentrantVetoError();
     if (this.isActive(entity) === false) {
       throw new EntityNotFoundError(formatEntityNotActive(entity));
     }
@@ -209,6 +251,19 @@ export class EntityManager {
   }
 
   /**
+   * Whether {@link create} could issue `count` entities now. O(1) without a veto; with one, it stops scanning at the
+   * `count`th eligible slot instead of counting every free slot.
+   */
+  hasAvailable(count: number): boolean {
+    return this.#slots.canAcquire(count);
+  }
+
+  /** Occupied slots in the reserved band (a running count). @internal */
+  get reservedOccupiedCount(): number {
+    return this.#slots.reservedOccupiedCount;
+  }
+
+  /**
    * Check if an entity exists (live slot and matching generation)
    * @param entity - The packed entity handle to check
    * @returns `true` if the entity exists, `false` otherwise
@@ -255,6 +310,7 @@ export class EntityManager {
     nextGeneration: Uint32Array,
     liveGeneration: Uint32Array,
   ): void {
+    if (this.#vetoDepth !== 0) throw this.#reentrantVetoError();
     this.#slots.restore(occupancy, cursor);
     this.#nextGeneration.set(nextGeneration);
     const generation = this.#generation;
@@ -294,6 +350,7 @@ export class EntityManager {
    * Allocation order after restore matches a manager that never left the captured state.
    */
   restoreState(state: EntityManagerState): void {
+    if (this.#vetoDepth !== 0) throw this.#reentrantVetoError();
     this.#slots.restore(state.occupancy, state.cursor);
     // Handles issued after capture stay retired: generations only move forward, so every slot that was free at
     // capture is parked at its next generation, and only slots live at capture take their captured generation.

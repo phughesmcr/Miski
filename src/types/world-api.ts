@@ -1,8 +1,11 @@
+import type { SlotAllocationPolicy } from "@/entity/slot-allocator.ts";
 import type { DynamicComponent } from "@/types/component.ts";
 import type { World } from "@/world/world.ts";
 import type { WorldComponentAPI } from "@/types/world-component-api.ts";
 import type { WorldEntityAPI } from "@/types/world-entity-api.ts";
 import type { WorldSystemAPI } from "@/types/world-system-api.ts";
+
+export type { SlotAllocationPolicy };
 
 export type { ComponentBundle, ComponentBundleEntryFor, ComponentBundleEntryInput } from "@/types/component-bundle.ts";
 export type {
@@ -12,14 +15,6 @@ export type {
 } from "@/types/world-component-api.ts";
 export type { WorldEntityAPI } from "@/types/world-entity-api.ts";
 export type { WorldSystemAPI } from "@/types/world-system-api.ts";
-
-/**
- * How `entities.create` picks a free slot.
- *
- * `next-fit` spreads reuse so handle generations wrap slowly. `lowest-free` always takes the smallest slot that
- * is not reserved and not vetoed.
- */
-export type SlotAllocationPolicy = "next-fit" | "lowest-free";
 
 /** The specification for a World */
 export type WorldSpec = {

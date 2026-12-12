@@ -285,6 +285,7 @@ export class World {
 
   /** Destroy an entity and clean up its components and archetype */
   #destroyEntity(entity: Entity): void {
+    this.#entityManager.assertNotInReuseVeto();
     if (!this.#entityManager.isActive(entity)) {
       throw new EntityNotFoundError(formatEntityNotActive(entity));
     }
@@ -700,6 +701,7 @@ export class World {
 
   /** @internal Restore `state` and close the rollback scope that captured it. */
   [restoreRollbackState](state: WorldRollbackState): void {
+    this.#entityManager.assertNotInReuseVeto();
     this.#closeRollbackState(state);
     this.#entityManager.restoreState(state.entities);
     this.#componentManager.restoreSnapshot(state.componentSnapshot);

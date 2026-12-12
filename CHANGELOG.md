@@ -9,7 +9,12 @@
   still wrap slowly). `setReuseVeto(predicate)` makes `create` skip slots the
   predicate rejects; the predicate is caller-supplied, so no clock lives in
   the allocator, and `createAt` ignores it. The veto is not part of rollback
-  or save state.
+  or save state. `create(bundle)` and prefab spawns take a slot directly
+  instead of counting eligible slots first (O(capacity) with a reserved band or
+  a veto: 55 µs per create and destroy at 8K capacity, now 0.2 µs), and the
+  allocator keeps a running count of occupied reserved slots. A veto that
+  changes the world throws a `WorldStateError`, and a slot is re-checked after
+  the veto answers. `createEcsWorld` accepts `reservedSlots` and `slotPolicy`.
 
 ## 1.0.0-beta.5 — 2026-11-22
 

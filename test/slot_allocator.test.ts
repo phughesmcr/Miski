@@ -168,3 +168,53 @@ Deno.test("SlotAllocator restore masks bits past the size and resets an invalid 
     assertStrictEquals(allocator.acquire(), 0, "the search starts at slot 0");
   }
 });
+
+Deno.test("SlotAllocator running reserved count matches a recount through acquire, acquireAt, release and restore", () => {
+  const size = 70;
+  const reserved = 37;
+  const allocator = new SlotAllocator(size, { reserved });
+  const recount = () => {
+    let inBand = 0;
+    let freeAbove = 0;
+    for (let slot = 0; slot < size; slot++) {
+      if (slot < reserved) inBand += allocator.isOccupied(slot) ? 1 : 0;
+      else freeAbove += allocator.isOccupied(slot) ? 0 : 1;
+    }
+    return { inBand, freeAbove };
+  };
+  let seed = 12345;
+  const next = (n: number) => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) % n;
+  for (let step = 0; step < 4_000; step++) {
+    const op = next(10);
+    if (op < 4) allocator.acquire();
+    else if (op < 6) allocator.acquireAt(next(size));
+    else if (op < 9) allocator.release(next(size));
+    else allocator.restore(allocator.toUint32Array(), next(size));
+    const { inBand, freeAbove } = recount();
+    assertStrictEquals(allocator.reservedOccupiedCount, inBand, `reserved count after step ${step}`);
+    assertStrictEquals(allocator.acquirableCount(), freeAbove, `acquirable count after step ${step}`);
+    assertStrictEquals(allocator.canAcquire(freeAbove), true, `canAcquire(free) after step ${step}`);
+    assertStrictEquals(allocator.canAcquire(freeAbove + 1), false, `canAcquire(free + 1) after step ${step}`);
+  }
+});
+
+Deno.test("SlotAllocator canAcquire stops asking the veto once enough slots are eligible", () => {
+  const allocator = new SlotAllocator(1_024);
+  let calls = 0;
+  allocator.setReuseVeto(() => {
+    calls++;
+    return false;
+  });
+  assert(allocator.canAcquire(3), "three slots fit");
+  assertStrictEquals(calls, 3, "only the first three free slots are checked");
+});
+
+Deno.test("SlotAllocator skips a slot the veto occupied while it was being asked about it", () => {
+  const allocator = new SlotAllocator(4);
+  allocator.setReuseVeto((slot) => {
+    if (slot === 0) allocator.acquireAt(0);
+    return false;
+  });
+  assertStrictEquals(allocator.acquire(), 1, "slot 0 is live after the veto answers, so it is not issued again");
+  assertStrictEquals(allocator.occupiedCount, 2, "slot 0 once, slot 1 once");
+});

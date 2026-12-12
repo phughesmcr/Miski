@@ -410,7 +410,13 @@ holds back from `create`. It does not move the next-fit cursor. `slotPolicy:
 reuses one low slot under churn, so its generation wraps after 32,768
 reissues. `setReuseVeto(slot => boolean)` makes `create` skip a slot while the
 predicate returns true (a caller-owned clock can express a reuse delay).
-`createAt` ignores the veto. The predicate is not saved or rolled back.
+`createAt` ignores the veto. The predicate is not saved or rolled back. It runs
+inside allocation and may be asked about a slot more than once, so keep it pure;
+changing the world from inside it (create, destroy, add or remove a component,
+instantiate, roll back, load) throws a `WorldStateError`. `create(bundle)` and
+prefab spawns take a slot directly, so a reserved band or a veto costs them no
+scan; `getAvailableCount()` is O(1) without a veto and asks a veto about every
+free slot.
 
 ```ts
 const e = world.entities.createOrThrow();          // throws CapacityError when full
