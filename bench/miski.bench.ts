@@ -31,6 +31,7 @@ import {
   populateMovementWorld,
   populateNamedWorld,
   populateRelationWorld,
+  populateSlotWorld,
   populateSparseLifecycleWorld,
   populateWideWorld,
   type RenderState,
@@ -55,6 +56,9 @@ const batchDataTransitions = await populateSparseLifecycleWorld(MEDIUM_CAPACITY)
 const queryInvalidation = await populateMovementWorld(SMALL_CAPACITY);
 const transitionTracking = await populateSparseLifecycleWorld(SMALL_CAPACITY);
 const wide = await populateWideWorld(SMALL_CAPACITY);
+const slotDefault = await populateSlotWorld("default");
+const slotReserved = await populateSlotWorld("reserved");
+const slotVeto = await populateSlotWorld("veto");
 
 const movementQuery = createMovementQuery(mixed.components);
 const renderableQuery = createRenderableQuery(mixed.components);
@@ -529,6 +533,57 @@ Deno.bench({
   group: "entity lifecycle",
   fn: () => {
     numericSink ^= mixed.world.entities.isActive(mutationEntity) ? 1 : 0;
+  },
+});
+
+Deno.bench({
+  name: "create(bundle) + destroy - 8K world, 600 live, default slots",
+  group: "slot assignment",
+  baseline: true,
+  fn: () => {
+    const entity = slotDefault.world.entities.createOrThrow(slotDefault.bundle);
+    slotDefault.world.entities.destroy(entity);
+    entitySink ^= entity;
+  },
+});
+
+Deno.bench({
+  name: "create(bundle) + destroy - 8K world, 600 live, reservedSlots 64",
+  group: "slot assignment",
+  fn: () => {
+    const entity = slotReserved.world.entities.createOrThrow(slotReserved.bundle);
+    slotReserved.world.entities.destroy(entity);
+    entitySink ^= entity;
+  },
+});
+
+Deno.bench({
+  name: "create(bundle) + destroy - 8K world, 600 live, reuse veto",
+  group: "slot assignment",
+  fn: () => {
+    const entity = slotVeto.world.entities.createOrThrow(slotVeto.bundle);
+    slotVeto.world.entities.destroy(entity);
+    entitySink ^= entity;
+  },
+});
+
+Deno.bench({
+  name: "prefab instantiate + destroy - 8K world, 600 live, reservedSlots 64",
+  group: "slot assignment",
+  fn: () => {
+    const entity = slotReserved.world.entities.instantiateOrThrow(slotReserved.prefab);
+    slotReserved.world.entities.destroy(entity);
+    entitySink ^= entity;
+  },
+});
+
+Deno.bench({
+  name: "prefab instantiate + destroy - 8K world, 600 live, reuse veto",
+  group: "slot assignment",
+  fn: () => {
+    const entity = slotVeto.world.entities.instantiateOrThrow(slotVeto.prefab);
+    slotVeto.world.entities.destroy(entity);
+    entitySink ^= entity;
   },
 });
 

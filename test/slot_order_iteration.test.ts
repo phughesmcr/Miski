@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 
-import { entityIndex, loadWorld, Prefab, saveWorld, type World, WorldRollbackScope } from "../mod.ts";
+import { asSlotIndex, entityIndex, loadWorld, Prefab, saveWorld, World, WorldRollbackScope } from "../mod.ts";
 import { createTestWorld, tagComponent } from "./fixtures.ts";
 import { assert, assertEquals, assertStrictEquals } from "./helpers.ts";
 
@@ -117,5 +117,24 @@ Deno.test("inSlotOrder skips whole free words and stops at the mark", async () =
   world.entities.destroy(entities[139]!);
   assertEquals(indicesOf(world), [0, 31, 32, 95], "a destroyed top slot is not walked");
   assertStrictEquals(world.entities.highWater, 140, "the mark keeps the trailing hole");
+  await world.destroy();
+});
+
+Deno.test("createAt, reserved slots and lowest-free raise highWater and are walked by inSlotOrder", async () => {
+  const a = tagComponent("a");
+  const world = new World({ capacity: 16, components: [a], reservedSlots: 2, slotPolicy: "lowest-free" });
+  await world.init();
+  world.entities.createAt(asSlotIndex(0));
+  assertStrictEquals(world.entities.highWater, 1, "createAt in the reserved band raises the mark from zero");
+  assertEquals(indicesOf(world), [0], "the reserved entity is walked");
+  const lowest = world.entities.createOrThrow();
+  assertStrictEquals(entityIndex(lowest), 2, "lowest-free takes the first slot above the reserved band");
+  assertStrictEquals(world.entities.highWater, 3, "the lowest-free route raises the mark");
+  const far = world.entities.createAt(asSlotIndex(9), [[a]]);
+  assertStrictEquals(world.entities.highWater, 10, "createAt above the mark raises it");
+  assertEquals(indicesOf(world), [0, 2, 9], "every created entity is walked in slot order");
+  world.entities.destroy(far);
+  assertEquals(indicesOf(world), [0, 2], "a destroyed createAt top slot is not walked");
+  assertStrictEquals(world.entities.highWater, 10, "destroying the top does not lower the mark");
   await world.destroy();
 });
