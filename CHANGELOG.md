@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `SnapshotRing` keeps a fixed number of in-place copies of the dense numeric
+  columns of a component subset. `capture` and `restore` allocate nothing
+  after construction. String and object columns, tags and capped columns are
+  rejected. Ownership and archetypes are left to rollback.
+
 ## 1.0.0-beta.5 — 2026-11-22
 
 - An invalid component, tag, relation or system spec throws a `SpecError`

@@ -417,6 +417,7 @@ export type {
 export { System } from "@/system/system.ts";
 export { World } from "@/world/world.ts";
 export { WorldRollbackScope } from "@/rollback/rollback.ts";
+export { SnapshotRing } from "@/checkpoint/snapshot-ring.ts";
 export {
   asEntity,
   asSlotIndex,
