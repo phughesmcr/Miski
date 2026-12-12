@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 
-import { Component, field, Query, Relation, Schedule, System, World } from "../mod.ts";
+import { Component, field, Prefab, Query, Relation, Schedule, System, World } from "../mod.ts";
 import type { ComponentInstance, Entity, ScheduleContext } from "../mod.ts";
 
 export type Vec2 = { x: Float32ArrayConstructor; y: Float32ArrayConstructor };
@@ -419,4 +419,32 @@ export async function populateNamedWorld(capacity: number, withObjects: boolean 
     if (withObjects && i % 4 === 1) world.components.add(meshed, entity, { mesh: meshes[i % meshes.length]! });
   }
   return { world, named, titled, meshed };
+}
+
+/** Slot-assignment setup a slot bench runs under: the default allocator, a reserved low band, or a reuse veto. */
+export type SlotBenchMode = "default" | "reserved" | "veto";
+
+/** Live entities in a slot bench world, as in a mid-sized level. */
+export const SLOT_BENCH_LIVE = 600;
+
+/**
+ * An 8K world with {@link SLOT_BENCH_LIVE} live entities, plus a one-tag bundle and prefab, for timing a bundle or
+ * prefab spawn against the slot options. `reserved` holds back the low 64 slots; `veto` installs a predicate that
+ * rejects nothing, so only its cost shows.
+ */
+// deno-lint-ignore explicit-function-return-type explicit-module-boundary-types -- callers rely on the inferred fixture shape
+export async function populateSlotWorld(mode: SlotBenchMode) {
+  const mark = new Component({ name: "slotMark", schema: null });
+  const world = new World({
+    capacity: MEDIUM_CAPACITY,
+    components: [mark],
+    ...(mode === "reserved" ? { reservedSlots: 64 } : {}),
+  });
+  await world.init();
+  if (mode === "veto") world.entities.setReuseVeto(() => false);
+  for (let i = 0; i < SLOT_BENCH_LIVE; i++) world.entities.createOrThrow([[mark]]);
+  world.refresh();
+  const bundle = [[mark]] as const;
+  const prefab = new Prefab({ name: "slotMarkPrefab", components: [[mark]] });
+  return { world, mark, bundle, prefab };
 }

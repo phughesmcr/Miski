@@ -32,6 +32,7 @@ import {
   populateNamedWorld,
   populateRelationWorld,
   populateScheduledMovementWorld,
+  populateSlotWorld,
   populateSparseLifecycleWorld,
   populateWideWorld,
   type RenderState,
@@ -346,6 +347,8 @@ const savedRelations = saveWorld(relationSave.world);
 const movement = await populateMovementWorld(MEDIUM_CAPACITY);
 const fixedArityMovement = await populateMovementWorld(MEDIUM_CAPACITY, undefined, 1);
 const lifecycle = await populateSparseLifecycleWorld(MEDIUM_CAPACITY);
+const slotReserved = await populateSlotWorld("reserved");
+const slotVeto = await populateSlotWorld("veto");
 const repeatedSpawnLifecycle = await populateSparseLifecycleWorld(MEDIUM_CAPACITY);
 const bundledSpawnLifecycle = await populateSparseLifecycleWorld(MEDIUM_CAPACITY);
 const batchTagTransitions = await populateSparseLifecycleWorld(SMALL_CAPACITY);
@@ -784,6 +787,38 @@ const scenarios: Scenario[] = [
     entitySink ^= entity;
     lifecycle.world.refresh();
   }),
+  {
+    name: "create(bundle)/destroy with reservedSlots",
+    iterations: 20_000,
+    maxSteadyStateBeforeGcBytesPerIter: ZERO_ALLOC_BUDGET_BYTES_PER_ITER,
+    fn: () => {
+      const entity = slotReserved.world.entities.createOrThrow(slotReserved.bundle);
+      slotReserved.world.entities.destroy(entity);
+      entitySink ^= entity;
+    },
+  },
+  {
+    name: "create(bundle)/destroy with a reuse veto",
+    iterations: 20_000,
+    maxSteadyStateBeforeGcBytesPerIter: ZERO_ALLOC_BUDGET_BYTES_PER_ITER,
+    fn: () => {
+      const entity = slotVeto.world.entities.createOrThrow(slotVeto.bundle);
+      slotVeto.world.entities.destroy(entity);
+      entitySink ^= entity;
+    },
+  },
+  {
+    name: "prefab instantiate/destroy with reservedSlots and a reuse veto",
+    iterations: 20_000,
+    maxSteadyStateBeforeGcBytesPerIter: ZERO_ALLOC_BUDGET_BYTES_PER_ITER,
+    fn: () => {
+      const reserved = slotReserved.world.entities.instantiateOrThrow(slotReserved.prefab);
+      slotReserved.world.entities.destroy(reserved);
+      const vetoed = slotVeto.world.entities.instantiateOrThrow(slotVeto.prefab);
+      slotVeto.world.entities.destroy(vetoed);
+      entitySink ^= reserved ^ vetoed;
+    },
+  },
   budgeted("isActive and has hot checks", 250_000, () => {
     numericSink ^= mixed.world.entities.isActive(mutationEntity) ? 1 : 0;
     numericSink ^= mixed.world.components.has(mixed.components.position, mutationEntity) ? 1 : 0;
@@ -896,6 +931,18 @@ const scenarios: Scenario[] = [
     }
     entitySink ^= pairs;
   }),
+  {
+    name: "inSlotOrder live iteration",
+    iterations: 5_000,
+    maxSteadyStateBeforeGcBytesPerIter: ZERO_ALLOC_BUDGET_BYTES_PER_ITER,
+    // Same as getActive: the 8K walk tiers up late, and an isolated run compiles during a measured round
+    // (about 3 KiB) unless warmup is split across collections.
+    warmupIterations: 60_000,
+    warmupCollections: 4,
+    fn: () => {
+      entitySink ^= countEntities(mixed.world.entities.inSlotOrder());
+    },
+  },
   {
     name: "getActive dense iteration",
     iterations: 5_000,

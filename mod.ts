@@ -511,6 +511,7 @@ export type {
   Schema,
   SchemaComponentMap,
   SchemaOrNull,
+  SlotAllocationPolicy,
   SlotIndex,
   SpawnSpec,
   StorageFromMap,
