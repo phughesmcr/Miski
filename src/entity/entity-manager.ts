@@ -35,12 +35,6 @@ export class EntityManager {
   /** Per-call active entity iterators; each owns its packed handle buffer, grown on demand and kept for reuse. */
   readonly #activeIterators = new EntityIteratorPool(true);
 
-  /**
-   * One past the highest slot ever issued since the last restore. Freed slots do not lower it, so a walk of
-   * `[0, highWater)` still sees holes. A world-save load recomputes it from the highest live slot.
-   */
-  #highWater = 0;
-
   /** Per-call live walks of `[0, highWater)` in slot order. The callbacks are allocated once. */
   readonly #slotOrder: SlotOrderIteratorPool;
 
@@ -65,9 +59,9 @@ export class EntityManager {
     this.#generation = new Uint32Array(capacity);
     this.#nextGeneration = new Uint32Array(capacity);
     this.#slotOrder = new SlotOrderIteratorPool(
-      (slot) => this.#slots.isOccupied(slot),
+      this.#slots.words,
       (slot) => this.packSlot(slot),
-      () => this.#highWater,
+      () => this.#slots.highWater,
     );
   }
 
@@ -97,7 +91,6 @@ export class EntityManager {
     if (slot === -1) {
       return undefined;
     }
-    if (slot >= this.#highWater) this.#highWater = slot + 1;
     const generation = this.#nextGeneration[slot]!;
     this.#generation[slot] = generation;
     this.#nextGeneration[slot] = (generation + 1) >>> 0;
@@ -158,7 +151,7 @@ export class EntityManager {
    * A loaded save sets it to one past the highest live slot, so a trailing hole is not preserved.
    */
   get highWater(): number {
-    return this.#highWater;
+    return this.#slots.highWater;
   }
 
   /**
@@ -233,6 +226,7 @@ export class EntityManager {
     nextGeneration: Uint32Array,
     liveGeneration: Uint32Array,
   ): void {
+    // A load drops a trailing hole: the mark is recomputed from the highest live slot.
     this.#slots.restore(occupancy, cursor);
     this.#nextGeneration.set(nextGeneration);
     const generation = this.#generation;
@@ -246,8 +240,6 @@ export class EntityManager {
         bits &= bits - 1;
       }
     }
-    this.#highWater = 0;
-    this.#raiseHighWaterToOccupancy();
   }
 
   /**
@@ -266,7 +258,7 @@ export class EntityManager {
         bits &= bits - 1;
       }
     }
-    return { occupancy, cursor: this.#slots.cursor, generation, highWater: this.#highWater };
+    return { occupancy, cursor: this.#slots.cursor, generation, highWater: this.#slots.highWater };
   }
 
   /**
@@ -274,9 +266,7 @@ export class EntityManager {
    * Allocation order after restore matches a manager that never left the captured state.
    */
   restoreState(state: EntityManagerState): void {
-    this.#slots.restore(state.occupancy, state.cursor);
-    this.#highWater = state.highWater;
-    this.#raiseHighWaterToOccupancy();
+    this.#slots.restore(state.occupancy, state.cursor, state.highWater);
     // Handles issued after capture stay retired: generations only move forward, so every slot that was free at
     // capture is parked at its next generation, and only slots live at capture take their captured generation.
     const generation = this.#generation;
@@ -294,18 +284,6 @@ export class EntityManager {
         if (nextGeneration[slot]! < gen + 1) nextGeneration[slot] = gen + 1;
         bits &= bits - 1;
       }
-    }
-  }
-
-  /** Raise {@link #highWater} to one past the highest occupied slot, when that is higher. */
-  #raiseHighWaterToOccupancy(): void {
-    const words = this.#slots.words;
-    for (let i = words.length - 1; i >= 0; i--) {
-      const word = words[i]!;
-      if (word === 0) continue;
-      const mark = (i << 5) + (32 - Math.clz32(word));
-      if (mark > this.#highWater) this.#highWater = mark;
-      return;
     }
   }
 }

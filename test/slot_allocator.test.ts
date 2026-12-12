@@ -115,3 +115,19 @@ Deno.test("SlotAllocator restore masks bits past the size and resets an invalid 
     assertStrictEquals(allocator.acquire(), 0, "the search starts at slot 0");
   }
 });
+
+Deno.test("SlotAllocator keeps a high-water mark that release does not lower and restore recomputes", () => {
+  const allocator = new SlotAllocator(70);
+  acquireAll(allocator, 3);
+  assertStrictEquals(allocator.highWater, 3, "acquire raises the mark");
+  allocator.release(2);
+  assertStrictEquals(allocator.highWater, 3, "release keeps it");
+  const occupancy = new Uint32Array(3);
+  occupancy[2] = 1 << 3; // slot 67
+  allocator.restore(occupancy, 0, 10);
+  assertStrictEquals(allocator.highWater, 68, "restore raises a stale mark to the top occupied slot");
+  allocator.restore(new Uint32Array(3), 0, 10);
+  assertStrictEquals(allocator.highWater, 10, "restore keeps a higher mark with a trailing hole");
+  allocator.restore(new Uint32Array(3), 0);
+  assertStrictEquals(allocator.highWater, 0, "restore with no mark starts from occupancy");
+});

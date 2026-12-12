@@ -196,25 +196,26 @@ export class SlotPackIteratorPool {
  *
  * It does not copy the live set, so a slot freed before the cursor reaches it is skipped and a slot claimed ahead of
  * the cursor is visited. A slot claimed behind the cursor is not. Nested calls each get their own cursor. The same
- * reuse rules as {@link PooledEntityIterator} apply.
+ * reuse rules as {@link PooledEntityIterator} apply. It reads the live occupancy words a word at a time, so a run of
+ * 32 free slots costs one read.
  */
 export class SlotOrderIterator implements IterableIterator<Entity> {
   #slot = 0;
   #inUse = false;
   readonly #pool: SlotOrderIteratorPool;
-  readonly #occupied: (slot: number) => boolean;
+  readonly #words: Uint32Array;
   readonly #pack: PackSlot;
   readonly #limit: () => number;
   readonly #result: IteratorResult<Entity> = { value: undefined as unknown as Entity, done: false };
 
   constructor(
     pool: SlotOrderIteratorPool,
-    occupied: (slot: number) => boolean,
+    words: Uint32Array,
     pack: PackSlot,
     limit: () => number,
   ) {
     this.#pool = pool;
-    this.#occupied = occupied;
+    this.#words = words;
     this.#pack = pack;
     this.#limit = limit;
   }
@@ -227,23 +228,25 @@ export class SlotOrderIterator implements IterableIterator<Entity> {
   }
 
   next(): IteratorResult<Entity> {
-    const result = this.#result;
-    const occupied = this.#occupied;
-    const limit = this.#limit;
+    const words = this.#words;
+    // Nothing can change occupancy or the mark inside this call, so the limit is read once per step.
+    const end = this.#limit();
     let slot = this.#slot;
-    let end = limit();
     while (slot < end) {
-      const current = slot;
-      slot++;
-      this.#slot = slot;
-      if (occupied(current)) {
-        result.value = this.#pack(current);
-        result.done = false;
-        return result;
+      const bits = words[slot >>> 5]! >>> (slot & 31);
+      if (bits === 0) {
+        slot = (slot | 31) + 1;
+        continue;
       }
-      end = limit();
+      slot += 31 - Math.clz32(bits & -bits);
+      if (slot >= end) break;
+      this.#slot = slot + 1;
+      const result = this.#result;
+      result.value = this.#pack(slot);
+      result.done = false;
+      return result;
     }
-    this.#slot = slot;
+    this.#slot = end;
     return this.#finish();
   }
 
@@ -268,16 +271,17 @@ export class SlotOrderIterator implements IterableIterator<Entity> {
   }
 }
 
-/** Stack of idle {@link SlotOrderIterator}s. The occupied check, packer and limit are shared and allocated once. */
+/** Stack of idle {@link SlotOrderIterator}s. The occupancy words, packer and limit are shared and allocated once. */
 export class SlotOrderIteratorPool {
   readonly #idle: SlotOrderIterator[] = [];
   #idleCount = 0;
-  readonly #occupied: (slot: number) => boolean;
+  readonly #words: Uint32Array;
   readonly #pack: PackSlot;
   readonly #limit: () => number;
 
-  constructor(occupied: (slot: number) => boolean, pack: PackSlot, limit: () => number) {
-    this.#occupied = occupied;
+  /** @param words - The live occupancy words (1 = occupied), written in place by the allocator and read here */
+  constructor(words: Uint32Array, pack: PackSlot, limit: () => number) {
+    this.#words = words;
     this.#pack = pack;
     this.#limit = limit;
   }
@@ -286,7 +290,7 @@ export class SlotOrderIteratorPool {
   open(): SlotOrderIterator {
     const iterator = this.#idleCount > 0 ? this.#idle[--this.#idleCount]! : new SlotOrderIterator(
       this,
-      this.#occupied,
+      this.#words,
       this.#pack,
       this.#limit,
     );

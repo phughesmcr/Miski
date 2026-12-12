@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 
-import { entityIndex, loadWorld, saveWorld, type World, WorldRollbackScope } from "../mod.ts";
+import { entityIndex, loadWorld, Prefab, saveWorld, type World, WorldRollbackScope } from "../mod.ts";
 import { createTestWorld, tagComponent } from "./fixtures.ts";
 import { assert, assertEquals, assertStrictEquals } from "./helpers.ts";
 
@@ -58,5 +58,64 @@ Deno.test("rollback restores the high-water mark and a save drops a trailing hol
   loadWorld(world, bytes);
   assertStrictEquals(world.entities.highWater, 2, "a load recomputes the mark from the highest live slot");
   assertEquals(indicesOf(world), kept.map((entity) => entityIndex(entity)), "the loaded entities walk in slot order");
+  await world.destroy();
+});
+
+/** One past the highest live slot, from the packed snapshot. */
+function occupiedMark(world: World): number {
+  let mark = 0;
+  for (const entity of world.entities.getActive()) mark = Math.max(mark, entityIndex(entity) + 1);
+  return mark;
+}
+
+/** Assert the mark covers every live slot and the slot-order walk matches the packed snapshot. */
+function assertWalkMatches(world: World, expectedMark: number, route: string): void {
+  assertStrictEquals(world.entities.highWater, expectedMark, `${route}: highWater`);
+  assert(world.entities.highWater >= occupiedMark(world), `${route}: highWater covers the top live slot`);
+  const active = [...world.entities.getActive()].map((entity) => entityIndex(entity));
+  assertEquals(indicesOf(world), active, `${route}: inSlotOrder sees every live entity`);
+}
+
+Deno.test("highWater follows the occupied slots through every creation route", async () => {
+  const a = tagComponent("a");
+  const world = await createTestWorld([a], 64);
+  const prefab = new Prefab({ components: [[a]] });
+  world.entities.createOrThrow();
+  world.entities.createOrThrow();
+  assertWalkMatches(world, 2, "create");
+  world.entities.createOrThrow([[a]]);
+  assertWalkMatches(world, 3, "bundle create");
+  world.entities.instantiateOrThrow(prefab);
+  assertWalkMatches(world, 4, "prefab instantiate");
+  world.entities.instantiateManyOrThrow(prefab, 30);
+  assertWalkMatches(world, 34, "prefab instantiateMany across a word boundary");
+  {
+    using scope = new WorldRollbackScope(world);
+    world.entities.instantiateManyOrThrow(prefab, 10);
+    assertWalkMatches(world, 44, "speculative instantiateMany");
+    scope.restore();
+  }
+  assertWalkMatches(world, 34, "rollback restore");
+  const saved = saveWorld(world);
+  world.entities.createOrThrow([[a]]);
+  assertWalkMatches(world, 35, "bundle create after rollback");
+  loadWorld(world, saved);
+  assertWalkMatches(world, 34, "load");
+  world.entities.createOrThrow();
+  assertWalkMatches(world, 35, "create after load");
+  await world.destroy();
+});
+
+Deno.test("inSlotOrder skips whole free words and stops at the mark", async () => {
+  const world = await createTestWorld([tagComponent("a")], 200);
+  const entities = Array.from({ length: 140 }, () => world.entities.createOrThrow());
+  for (const entity of entities) {
+    const slot = entityIndex(entity);
+    if (slot !== 0 && slot !== 31 && slot !== 32 && slot !== 95 && slot !== 139) world.entities.destroy(entity);
+  }
+  assertEquals(indicesOf(world), [0, 31, 32, 95, 139], "sparse slots on and across word edges");
+  world.entities.destroy(entities[139]!);
+  assertEquals(indicesOf(world), [0, 31, 32, 95], "a destroyed top slot is not walked");
+  assertStrictEquals(world.entities.highWater, 140, "the mark keeps the trailing hole");
   await world.destroy();
 });
