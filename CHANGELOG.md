@@ -13,6 +13,31 @@
   a capped (sparse) component's rows cannot be matched to slots off-thread.
   Save/load and rollback write into the shared columns in place.
 
+- `world.entities.inSlotOrder()` walks live entities in ascending slot order up
+  to `world.entities.highWater`, with no packing pass. The cursor reads
+  occupancy on each step, so a destroy it has not reached is skipped and a
+  create at or above the cursor is visited. `highWater` does not shrink when
+  the top entity is destroyed. Rollback restores it. A world-save load sets it
+  from the highest live slot, so a trailing hole is not preserved. `getActive`
+  is unchanged: it is still a packed snapshot. The slot allocator keeps the
+  mark where a slot becomes occupied (acquire and restore), so every creation
+  route raises it, and the walk reads occupancy a word at a time to skip runs
+  of free slots (8K-world walk 48.0 to about 32.5 µs).
+
+- `world.entities.createAt(slot)` occupies an exact free slot, including one
+  held back by `reservedSlots`. It rejects a live or out-of-range slot and does
+  not move the next-fit cursor. `World` accepts `reservedSlots` and
+  `slotPolicy: "next-fit" | "lowest-free"` (default `next-fit`, so generations
+  still wrap slowly). `setReuseVeto(predicate)` makes `create` skip slots the
+  predicate rejects; the predicate is caller-supplied, so no clock lives in
+  the allocator, and `createAt` ignores it. The veto is not part of rollback
+  or save state. `create(bundle)` and prefab spawns take a slot directly
+  instead of counting eligible slots first (O(capacity) with a reserved band or
+  a veto: 55 µs per create and destroy at 8K capacity, now 0.2 µs), and the
+  allocator keeps a running count of occupied reserved slots. A veto that
+  changes the world throws a `WorldStateError`, and a slot is re-checked after
+  the veto answers. `createEcsWorld` accepts `reservedSlots` and `slotPolicy`.
+
 ## 1.0.0-beta.5 — 2026-11-22
 
 - An invalid component, tag, relation or system spec throws a `SpecError`

@@ -3,7 +3,7 @@ import { MIN_WORLD_CAPACITY } from "@/constants.ts";
 import { MAX_WORLD_CAPACITY } from "@/entity/entity.ts";
 import { WorldStateError } from "@/errors.ts";
 import type { WorldSpec, WorldState } from "@/types/world-api.ts";
-import { isObject, isPositiveUint32 } from "@/utils.ts";
+import { describeValue, hasOwnProperty, isObject, isPositiveUint32, isUint32 } from "@/utils.ts";
 
 function hasUniqueComponentNames(components: WorldSpec["components"]): boolean {
   const names = new Set<string>();
@@ -19,8 +19,34 @@ function hasUniqueComponentNames(components: WorldSpec["components"]): boolean {
  * @param spec The object to test
  * @returns `true` if the object is a valid WorldSpec, `false` otherwise
  */
+/**
+ * Why `reservedSlots` or `slotPolicy` is invalid, or `null` when those fields are absent or valid.
+ * Other WorldSpec fields are checked by {@link isValidWorldSpec}.
+ */
+export function describeSlotOptionsError(spec: unknown): string | null {
+  if (isObject(spec) === false) return null;
+  if (hasOwnProperty(spec, "reservedSlots")) {
+    const reserved = spec["reservedSlots"];
+    if (!isUint32(reserved)) {
+      return `reservedSlots must be an integer from 0 to capacity, got ${describeValue(reserved)}`;
+    }
+    const capacity = spec["capacity"];
+    if (isUint32(capacity) && reserved > capacity) {
+      return `reservedSlots must be from 0 to capacity (${capacity}), got ${reserved}`;
+    }
+  }
+  if (hasOwnProperty(spec, "slotPolicy")) {
+    const policy = spec["slotPolicy"];
+    if (policy !== "next-fit" && policy !== "lowest-free") {
+      return `slotPolicy must be "next-fit" or "lowest-free", got ${describeValue(policy)}`;
+    }
+  }
+  return null;
+}
+
 export function isValidWorldSpec(spec: unknown): spec is WorldSpec {
   if (isObject(spec) === false) return false;
+  if (describeSlotOptionsError(spec) !== null) return false;
   const { capacity, components } = spec;
   return isPositiveUint32(capacity) && capacity >= MIN_WORLD_CAPACITY && capacity <= MAX_WORLD_CAPACITY &&
     isValidComponentArray(components) &&

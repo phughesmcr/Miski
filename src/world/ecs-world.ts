@@ -1,6 +1,7 @@
 import { ComponentDataError, NotRegisteredError, SpecError } from "@/errors.ts";
 import type { ComponentInstance } from "@/component/component-instance.ts";
 import type { BorrowedEntityList, Entity } from "@/entity/entity.ts";
+import type { SlotAllocationPolicy } from "@/entity/slot-allocator.ts";
 import { Prefab } from "@/prefab/prefab.ts";
 import { Query } from "@/query/query.ts";
 import {
@@ -13,7 +14,6 @@ import {
 import { Relation, type RelationDeletePolicy } from "@/relation/relation.ts";
 import type { DynamicComponent } from "@/types/component.ts";
 import type { ComponentValue, TypedArrayConstructor } from "@/types/partitions.ts";
-import type { WorldSpec } from "@/types/world-api.ts";
 import { World } from "@/world/world.ts";
 
 /** Storage handles for data components keyed by name. */
@@ -76,6 +76,10 @@ export type EcsWorldConfig<
     readonly relations?: R;
     /** Back numeric columns with one SharedArrayBuffer; forwarded to {@link WorldSpec.sharedStorage}. */
     readonly sharedStorage?: boolean;
+    /** Passed to the {@link World}: slots in `[0, reservedSlots)` are only issued by `createAt`. Default 0. */
+    readonly reservedSlots?: number;
+    /** Passed to the {@link World}: how `create` picks a free slot. Default `next-fit`. */
+    readonly slotPolicy?: SlotAllocationPolicy;
   }
   & (
     | {
@@ -195,9 +199,14 @@ export class EcsWorld<
       }
     }
     Object.freeze(this.relations);
-    const spec: WorldSpec = { capacity: config.capacity, components: componentList };
-    if (config.sharedStorage !== undefined) spec.sharedStorage = config.sharedStorage;
-    this.world = new World(spec);
+    // Only present keys are validated, so absent options stay absent.
+    this.world = new World({
+      capacity: config.capacity,
+      components: componentList,
+      ...(config.sharedStorage !== undefined ? { sharedStorage: config.sharedStorage } : {}),
+      ...(config.reservedSlots !== undefined ? { reservedSlots: config.reservedSlots } : {}),
+      ...(config.slotPolicy !== undefined ? { slotPolicy: config.slotPolicy } : {}),
+    });
     for (const name of keysOf(this.components)) {
       const key = String(name);
       (this.storage as Record<string, unknown>)[key] = this.world.components.getInstanceOrThrow(
