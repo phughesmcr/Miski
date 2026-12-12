@@ -2,7 +2,10 @@
   "name": "@phughesmcr/miski",
   "version": "1.0.0-beta.5",
   "license": "MIT",
-  "exports": "./mod.ts",
+  "exports": {
+    ".": "./mod.ts",
+    "./quake-compat": "./src/quake-compat/mod.ts"
+  },
   "lock": true,
   "exclude": [".claude/**"],
   "bench": {
@@ -143,7 +146,7 @@
     },
     "test": {
       "description": "Run tests with the committed lockfile",
-      "command": "deno test --frozen --allow-read=README.md,CHANGELOG.md,mod.ts,src,test/no_float16_worker.ts"
+      "command": "deno test --frozen --allow-read=README.md,CHANGELOG.md,deno.json,mod.ts,src,test/no_float16_worker.ts"
     },
     "publish:dry-run": {
       "description": "Validate the JSR package without publishing",
@@ -155,7 +158,7 @@
     },
     "ci": {
       "description": "Run formatting, linting, type-checking, doc examples, tests, memory and GC budgets, and publish validation",
-      "command": "deno task fmt:check && deno lint && deno task check && deno task check:docs && deno task test && deno task bench:memory && deno task bench:gc && deno doc --lint mod.ts && deno task publish:dry-run"
+      "command": "deno task fmt:check && deno lint && deno task check && deno task check:docs && deno task test && deno task bench:memory && deno task bench:gc && deno doc --lint mod.ts && deno doc --lint src/quake-compat/mod.ts && deno task publish:dry-run"
     }
   },
   "test": {

@@ -16,6 +16,7 @@ import {
   World,
 } from "../mod.ts";
 import type { ComponentInstance, Entity, PendingEntity } from "../mod.ts";
+import { WordBlock } from "../src/quake-compat/mod.ts";
 import {
   countEntities,
   createBenchmarkComponents,
@@ -754,6 +755,9 @@ function commandPendingRelationBatch(round: number): void {
   pendingWorld.refresh();
 }
 
+const wordBlock = new WordBlock(32, 8, [1]);
+let wordTick = 0;
+
 const scenarios: Scenario[] = [
   {
     name: "world constructor allocating",
@@ -766,6 +770,14 @@ const scenarios: Scenario[] = [
       objectSink = new World({ capacity: 256, components: mixed.components.all });
     },
   },
+  budgeted("word block row and vec3 views", 250_000, () => {
+    const row = wordBlock.row(3);
+    const vec = wordBlock.vec3(3, 1);
+    row[0] = wordTick;
+    vec[0] = wordTick;
+    wordTick++;
+    numericSink ^= row[0] ?? 0;
+  }),
   budgeted("entity create/destroy recycled hot path + refresh", 250_000, () => {
     const entity = mustCreateEntity(lifecycle.world);
     lifecycle.world.entities.destroy(entity);

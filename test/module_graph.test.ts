@@ -31,6 +31,39 @@ function importsIn(source: string): string[] {
   return [...source.matchAll(/from ["']([^"']+)["']/g)].map((match) => match[1]!);
 }
 
+async function filesUnder(dir: string): Promise<string[]> {
+  const entries = await Array.fromAsync(Deno.readDir(dir));
+  const files = entries.filter((entry) => entry.isFile && entry.name.endsWith(".ts")).map((entry) =>
+    `${dir}/${entry.name}`
+  );
+  const nested = await Promise.all(
+    entries.filter((entry) => entry.isDirectory).map((entry) => filesUnder(`${dir}/${entry.name}`)),
+  );
+  return files.concat(...nested);
+}
+
+Deno.test("core does not import quake-compat", async () => {
+  const violations: string[] = [];
+  const files = [...await filesUnder("src"), "mod.ts"];
+  const texts = await Promise.all(files.map(async (file) => ({ file, text: await Deno.readTextFile(file) })));
+  for (const { file, text } of texts) {
+    if (file.startsWith("src/quake-compat/")) continue;
+    if (text.includes("quake-compat")) violations.push(file);
+  }
+  const compat = await Deno.readTextFile("src/quake-compat/mod.ts");
+  const imports = [...compat.matchAll(/from ["']([^"']+)["']/g)].map((match) => match[1]!);
+  for (const specifier of imports) {
+    if (specifier.startsWith("@/") || specifier.startsWith("../") || specifier.includes("/src/")) {
+      violations.push(`quake-compat imports ${specifier}`);
+    }
+  }
+  const config = JSON.parse(await Deno.readTextFile("deno.json")) as { exports: Record<string, string> };
+  if (config.exports["./quake-compat"] !== "./src/quake-compat/mod.ts") {
+    violations.push("deno.json does not export ./quake-compat");
+  }
+  assertEquals(violations, [], "quake-compat must stay out of core");
+});
+
 Deno.test("module graph forbids known coupling edges", () => {
   const violations: string[] = [];
 

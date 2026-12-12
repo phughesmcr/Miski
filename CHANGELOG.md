@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `@phughesmcr/miski/quake-compat` exports `WordBlock`: one contiguous run of
+  words per slot, aliased as int and float, with stable vec3 views. It is not
+  a Miski component and core does not import it. It does not parse QuakeC or
+  implement a reuse delay.
+
 ## 1.0.0-beta.5 — 2026-11-22
 
 - An invalid component, tag, relation or system spec throws a `SpecError`

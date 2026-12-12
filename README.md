@@ -201,7 +201,8 @@ world.frame(() => { /* … */ }); // refresh always runs after the callback
 ```
 
 Capacity must be between **8** and **65536**. Cozy studio or full stadium —
-your call.
+your call. `@phughesmcr/miski/quake-compat` is a separate entry, `WordBlock`,
+for a VM that wants one entity's words contiguous. Core does not import it.
 
 Await `init()` or `onReady()` before running systems. `onReady()` also waits
 for pending async init hooks of systems registered later. Lifecycle hooks may

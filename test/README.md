@@ -13,7 +13,8 @@ Runtime tests live in `*.test.ts` files and run via `deno test` (see `deno.json`
 | `system_call_forwarding.test.ts` | System call args: exact arity, rest params, defaults (also before a rest param), return values and promises, `argCount` fixed-arity forwarding and validation, registry lookups ignoring inherited keys |
 | `world_api_conveniences.test.ts` | Soft reads, upserts, `createOrThrow`, iterable `queryList`, `world.frame`, `queryRevision`, `createEcsWorld` spawn, storage and tags |
 | `schema_hash.test.ts` | `compileComponentSchema` / `componentSchemaHash`: key-order stability, tags and `maxOwners` in the hash, no component identities allocated, shared bootstrap validation |
-| `module_graph.test.ts` | Forbidden import coupling edges |
+| `module_graph.test.ts` | Forbidden import coupling edges, and core not importing quake-compat |
+| `quake_compat.test.ts` | `WordBlock`: word addressing, vec3 contiguity, and stable views across a write |
 | `component_integrity.test.ts` | Guarded identities, numeric writes and `canonicalizeStoredValue`, reserved schema fields, capped defaults, invalid and inherited-key payloads, inactive / unregistered / tag / non-owner access, batch add and remove atomicity, `getInstanceOrThrow`, raw storage as an unguarded escape hatch |
 | `component_field_types.test.ts` | `field.*` bool / enum / entity / string / object fields: layout, defaults, validation, proxy, rollback, checkpoints, copy |
 | `world_integrity.test.ts` | Atomic spawn/checkpoints, historical exits, rollback identities, slot bounds |
