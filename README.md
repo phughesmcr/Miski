@@ -413,12 +413,27 @@ some capacity headroom if you hold handles for long. Rollback retains the
 allocation counter, so handles issued during speculative work are skipped by
 subsequent allocations.
 
+`createAt(slot)` occupies one exact free slot, including a slot `reservedSlots`
+holds back from `create`. It does not move the next-fit cursor. `slotPolicy:
+"lowest-free"` makes `create` take the smallest eligible slot instead; that
+reuses one low slot under churn, so its generation wraps after 32,768
+reissues. `setReuseVeto(slot => boolean)` makes `create` skip a slot while the
+predicate returns true (a caller-owned clock can express a reuse delay).
+`createAt` ignores the veto. The predicate is not saved or rolled back. It runs
+inside allocation and may be asked about a slot more than once, so keep it pure;
+changing the world from inside it (create, destroy, add or remove a component,
+instantiate, roll back, load) throws a `WorldStateError`. `create(bundle)` and
+prefab spawns take a slot directly, so a reserved band or a veto costs them no
+scan; `getAvailableCount()` is O(1) without a veto and asks a veto about every
+free slot.
+
 ```ts
 const e = world.entities.createOrThrow();          // throws CapacityError when full
 const e2 = world.entities.createOrThrow();
 const e3 = world.entities.createOrThrow([[Position, { x: 1, y: 2 }]]);
 const maybe = world.entities.create();             // Entity | undefined — undefined when full
 const maybe2 = world.entities.create([[Position, { x: 1, y: 2 }]]); // likewise
+const pinned = world.entities.createAt(asSlotIndex(7)); // a free slot; reserved slots work too
 
 world.entities.destroy(e2);
 world.entities.isActive(e);

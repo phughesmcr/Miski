@@ -37,6 +37,7 @@ type WorldApiMutations = Pick<
   | "removeComponentFromEntity"
   | "removeComponentFromEntities"
   | "createEntity"
+  | "createEntityAt"
   | "createEntityWithBundle"
 >;
 
@@ -227,6 +228,14 @@ function constructEntityAPI(host: WorldApiHost): WorldEntityAPI {
         throw new CapacityError(`World is at capacity (${host.entityManager.capacity} entities).`);
       }
       return entity;
+    },
+    createAt: (slot: SlotIndex, bundle?: readonly ComponentBundleEntryInput[]) => {
+      host.assertInitialized();
+      return host.mutations.createEntityAt(slot, bundle);
+    },
+    setReuseVeto: (veto: ((slot: number) => boolean) | null) => {
+      host.assertInitialized();
+      host.entityManager.setReuseVeto(veto);
     },
     instantiate: (prefab: Prefab, overrides?: readonly ComponentBundleEntryInput[]) => {
       host.assertInitialized();

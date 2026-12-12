@@ -70,6 +70,7 @@ export type {
   ComponentBundleEntryInput,
   ComponentInstanceGetter,
   QueryManagerDependencies,
+  SlotAllocationPolicy,
   WorldAPIResult,
   WorldComponentAPI,
   WorldContext,

@@ -154,25 +154,67 @@ export class WorldMutations {
   }
 
   /**
+   * Occupy an exact free slot and attach it to the root archetype, optionally with a bundle.
+   * The slot is rejected before any bundle data is staged.
+   * @throws {ArgumentError} - If `slot` is out of range or already live
+   */
+  createEntityAt(slot: number, bundle?: readonly ComponentBundleEntryInput[]): Entity {
+    this.#entityManager.assertNotInReuseVeto();
+    const reason = this.#entityManager.unclaimable(slot);
+    if (reason !== null) throw new ArgumentError(reason);
+    if (bundle === undefined) {
+      const entity = this.#entityManager.createAt(slot);
+      this.#archetypeManager.createEntity(entity);
+      this.#notifyEntityLifecycle();
+      this.invalidateCommittedTransition(true);
+      return entity;
+    }
+    const count = this.#preflightBundle(bundle);
+    let entity: Entity | undefined;
+    try {
+      this.#componentManager.preflightAddBundleToEntity(this.#bundleEntries, undefined, count);
+      entity = this.#entityManager.createAt(slot);
+      const addedCount = this.#componentManager.addBundleToEntity(
+        this.#bundleEntries,
+        entity,
+        count,
+        this.#bundleAdded,
+      );
+      this.publishCreatedEntity(entity, this.#bundleAdded, addedCount, undefined);
+      return entity;
+    } catch (error) {
+      if (entity !== undefined) {
+        for (let i = 0; i < count; i++) this.#bundleAdded[i] = this.#bundleEntries[i]!.instance;
+        this.discardCreatedEntity(entity, this.#bundleAdded, count);
+      }
+      throw error;
+    } finally {
+      this.#clearBundleEntries();
+    }
+  }
+
+  /**
    * Create an entity and atomically attach a bundle.
-   * The bundle is validated before capacity is checked, and the entity is placed straight into its
+   * The bundle is validated before a slot is taken, and the entity is placed straight into its
    * final archetype so it is never observed in (or reported as exiting) the root archetype.
    */
   createEntityWithBundle(
     bundle: readonly ComponentBundleEntryInput[],
     throwOnCapacity: boolean,
   ): Entity | undefined {
+    this.#entityManager.assertNotInReuseVeto();
     const count = this.#preflightBundle(bundle);
     let entity: Entity | undefined;
     try {
       this.#componentManager.preflightAddBundleToEntity(this.#bundleEntries, undefined, count);
-      if (this.#entityManager.getAvailableCount() === 0) {
+      // Take the slot directly: counting eligible slots first is O(capacity) with a reserved band or a veto.
+      entity = this.#entityManager.create();
+      if (entity === undefined) {
         if (throwOnCapacity) {
           throw new CapacityError(`World is at capacity (${this.#entityManager.capacity} entities).`);
         }
         return undefined;
       }
-      entity = this.#entityManager.create()!;
       const addedCount = this.#componentManager.addBundleToEntity(
         this.#bundleEntries,
         entity,
@@ -195,6 +237,7 @@ export class WorldMutations {
 
   /** Add a preflighted component bundle to an active entity. */
   addBundleToEntity(entity: Entity, bundle: readonly ComponentBundleEntryInput[]): void {
+    this.#entityManager.assertNotInReuseVeto();
     if (!this.#entityManager.isActive(entity)) {
       throw new EntityNotFoundError(formatEntityNotActive(entity));
     }
@@ -217,6 +260,7 @@ export class WorldMutations {
     entity: Entity,
     data?: ComponentDataInput<TValue> | undefined,
   ): void {
+    this.#entityManager.assertNotInReuseVeto();
     if (!this.#entityManager.isActive(entity)) {
       throw new EntityNotFoundError(formatEntityNotActive(entity));
     }
@@ -236,6 +280,7 @@ export class WorldMutations {
     entities: QueryEntityList,
     data?: ComponentDataInput<TValue> | undefined,
   ): number {
+    this.#entityManager.assertNotInReuseVeto();
     const instance = this.getRegisteredComponentInstance(component);
     this.#assertNotRelation(instance);
     this.validateComponentData(instance, data);
@@ -280,6 +325,7 @@ export class WorldMutations {
     component: ComponentReference<TValue, TStorage>,
     entity: Entity,
   ): void {
+    this.#entityManager.assertNotInReuseVeto();
     if (!this.#entityManager.isActive(entity)) {
       throw new EntityNotFoundError(formatEntityNotActive(entity));
     }
@@ -297,6 +343,7 @@ export class WorldMutations {
     component: ComponentReference<TValue, TStorage>,
     entities: QueryEntityList,
   ): number {
+    this.#entityManager.assertNotInReuseVeto();
     const instance = this.getRegisteredComponentInstance(component);
     this.#assertNotRelation(instance);
     const count = this.#preflightBatchEntities(entities);

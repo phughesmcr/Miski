@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- `world.entities.createAt(slot)` occupies an exact free slot, including one
+  held back by `reservedSlots`. It rejects a live or out-of-range slot and does
+  not move the next-fit cursor. `World` accepts `reservedSlots` and
+  `slotPolicy: "next-fit" | "lowest-free"` (default `next-fit`, so generations
+  still wrap slowly). `setReuseVeto(predicate)` makes `create` skip slots the
+  predicate rejects; the predicate is caller-supplied, so no clock lives in
+  the allocator, and `createAt` ignores it. The veto is not part of rollback
+  or save state. `create(bundle)` and prefab spawns take a slot directly
+  instead of counting eligible slots first (O(capacity) with a reserved band or
+  a veto: 55 µs per create and destroy at 8K capacity, now 0.2 µs), and the
+  allocator keeps a running count of occupied reserved slots. A veto that
+  changes the world throws a `WorldStateError`, and a slot is re-checked after
+  the veto answers. `createEcsWorld` accepts `reservedSlots` and `slotPolicy`.
 - `WorldSpec.dirtySlots: true` records a sticky per-slot dirty bit for writes
   through the storage API (`set`, `setData`, the proxy, `markChanged`).
   `isDirty`, `clearDirty` and `getDirty` read and clear it. `refresh` does not.

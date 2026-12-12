@@ -40,7 +40,7 @@ import { captureRollbackState, commitRollbackState, restoreRollbackState } from 
 import { type WorldSaveHost, worldSaveHost } from "@/serialization/host.ts";
 import { constructWorldAPIs } from "./world-api-facade.ts";
 import { noop } from "@/utils.ts";
-import { assertWorldState, describeDirtySlotsError, isValidWorldSpec } from "./utils.ts";
+import { assertWorldState, describeDirtySlotsError, describeSlotOptionsError, isValidWorldSpec } from "./utils.ts";
 import { WorldMutations } from "./world-mutations.ts";
 import { PrefabSpawner } from "@/prefab/prefab-spawner.ts";
 
@@ -285,6 +285,7 @@ export class World {
 
   /** Destroy an entity and clean up its components and archetype */
   #destroyEntity(entity: Entity): void {
+    this.#entityManager.assertNotInReuseVeto();
     if (!this.#entityManager.isActive(entity)) {
       throw new EntityNotFoundError(formatEntityNotActive(entity));
     }
@@ -316,6 +317,8 @@ export class World {
    * @throws {SpecError} - If the provided spec object is invalid
    */
   constructor(spec: WorldSpec) {
+    const slotError = describeSlotOptionsError(spec);
+    if (slotError !== null) throw new SpecError(`Invalid WorldSpec: ${slotError}`);
     const dirtyError = describeDirtySlotsError(spec);
     if (dirtyError !== null) throw new SpecError(`Invalid WorldSpec: ${dirtyError}`);
     if (isValidWorldSpec(spec) === false) {
@@ -326,7 +329,10 @@ export class World {
 
     // Internal managers
     const { capacity, components } = spec;
-    this.#entityManager = new EntityManager(capacity);
+    this.#entityManager = new EntityManager(capacity, {
+      reserved: spec.reservedSlots ?? 0,
+      policy: spec.slotPolicy ?? "next-fit",
+    });
     const packSlot = (slot: number) => this.#entityManager.packSlot(slot);
     this.#componentManager = new ComponentManager(
       capacity,
@@ -698,6 +704,7 @@ export class World {
 
   /** @internal Restore `state` and close the rollback scope that captured it. */
   [restoreRollbackState](state: WorldRollbackState): void {
+    this.#entityManager.assertNotInReuseVeto();
     this.#closeRollbackState(state);
     this.#entityManager.restoreState(state.entities);
     this.#componentManager.restoreSnapshot(state.componentSnapshot);
