@@ -416,6 +416,7 @@ export type {
 } from "@/types/world-relation-api.ts";
 export { System } from "@/system/system.ts";
 export { World } from "@/world/world.ts";
+export type { BufferLayout } from "@phughesmcr/partitionedbuffer";
 export { WorldRollbackScope } from "@/rollback/rollback.ts";
 export {
   asEntity,

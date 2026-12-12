@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `WorldSpec.sharedStorage: true` stores numeric columns in a `SharedArrayBuffer`
+  via `SharedPartitionedBuffer`. `world.sharedMemory()` returns that buffer and
+  its layout. `PartitionedBuffer` still extends `ArrayBuffer`, so it cannot
+  itself be shared. The default stays a normal buffer. Sparse owner indexes
+  stay on the creating thread, and column writes are not atomic. Construction
+  throws `SpecError` when `SharedArrayBuffer` is unavailable.
+
 ## 1.0.0-beta.5 — 2026-11-22
 
 - An invalid component, tag, relation or system spec throws a `SpecError`

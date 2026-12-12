@@ -146,8 +146,10 @@ not per entity (see row 16).
   target, so land it only with a stub-backed test (a `createHookScope(backend)` factory). The browser-first hook-scope
   work (hook context argument) may make it optional.
 - **Workers + SAB:**
-  - Upstream: a SAB backing option or a `SharedPartitionedBuffer`. `PartitionedBuffer extends ArrayBuffer`, so it can't
-    be a SAB today.
+  - `PartitionedBuffer extends ArrayBuffer`, so it still cannot be a SAB. Opt in with `WorldSpec.sharedStorage`,
+    which uses upstream `SharedPartitionedBuffer`: `world.sharedMemory()` is the `SharedArrayBuffer` plus `getLayout()`
+    for `createPartitionViews`. Sparse owner indexes stay on the creating thread, and column writes are not atomic.
+    Browsers only expose `SharedArrayBuffer` on a cross-origin isolated page.
   - Miski exports a cloneable column manifest: component, field, type, byteOffset and length.
   - Optional `reads`/`writes` per system. `order.ts` emits Kahn levels instead of a flat order, and undeclared systems
     act as barriers.

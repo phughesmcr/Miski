@@ -14,6 +14,7 @@ Runtime tests live in `*.test.ts` files and run via `deno test` (see `deno.json`
 | `world_api_conveniences.test.ts` | Soft reads, upserts, `createOrThrow`, iterable `queryList`, `world.frame`, `queryRevision`, `createEcsWorld` spawn, storage and tags |
 | `schema_hash.test.ts` | `compileComponentSchema` / `componentSchemaHash`: key-order stability, tags and `maxOwners` in the hash, no component identities allocated, shared bootstrap validation |
 | `module_graph.test.ts` | Forbidden import coupling edges |
+| `shared_storage.test.ts` | Opt-in `SharedArrayBuffer` columns: a write visible through a second view, the default world staying unshared, a non-boolean flag, and a clean skip when `SharedArrayBuffer` is missing |
 | `component_integrity.test.ts` | Guarded identities, numeric writes and `canonicalizeStoredValue`, reserved schema fields, capped defaults, invalid and inherited-key payloads, inactive / unregistered / tag / non-owner access, batch add and remove atomicity, `getInstanceOrThrow`, raw storage as an unguarded escape hatch |
 | `component_field_types.test.ts` | `field.*` bool / enum / entity / string / object fields: layout, defaults, validation, proxy, rollback, checkpoints, copy |
 | `world_integrity.test.ts` | Atomic spawn/checkpoints, historical exits, rollback identities, slot bounds |

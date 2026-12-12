@@ -24,7 +24,15 @@ export function isValidWorldSpec(spec: unknown): spec is WorldSpec {
   const { capacity, components } = spec;
   return isPositiveUint32(capacity) && capacity >= MIN_WORLD_CAPACITY && capacity <= MAX_WORLD_CAPACITY &&
     isValidComponentArray(components) &&
-    components.length > 0 && hasUniqueComponentNames(components);
+    components.length > 0 && hasUniqueComponentNames(components) &&
+    describeSharedStorageError(spec) === null;
+}
+
+/** Why `sharedStorage` is rejected, or `null` when it is absent or a boolean. */
+export function describeSharedStorageError(spec: unknown): string | null {
+  if (isObject(spec) === false || !Object.prototype.hasOwnProperty.call(spec, "sharedStorage")) return null;
+  if (typeof spec["sharedStorage"] !== "boolean") return "sharedStorage must be a boolean";
+  return null;
 }
 
 /**
