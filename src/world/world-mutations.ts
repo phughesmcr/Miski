@@ -154,6 +154,45 @@ export class WorldMutations {
   }
 
   /**
+   * Occupy an exact free slot and attach it to the root archetype, optionally with a bundle.
+   * The slot is rejected before any bundle data is staged.
+   * @throws {ArgumentError} - If `slot` is out of range or already live
+   */
+  createEntityAt(slot: number, bundle?: readonly ComponentBundleEntryInput[]): Entity {
+    const reason = this.#entityManager.unclaimable(slot);
+    if (reason !== null) throw new ArgumentError(reason);
+    if (bundle === undefined) {
+      const entity = this.#entityManager.createAt(slot);
+      this.#archetypeManager.createEntity(entity);
+      this.#notifyEntityLifecycle();
+      this.invalidateCommittedTransition(true);
+      return entity;
+    }
+    const count = this.#preflightBundle(bundle);
+    let entity: Entity | undefined;
+    try {
+      this.#componentManager.preflightAddBundleToEntity(this.#bundleEntries, undefined, count);
+      entity = this.#entityManager.createAt(slot);
+      const addedCount = this.#componentManager.addBundleToEntity(
+        this.#bundleEntries,
+        entity,
+        count,
+        this.#bundleAdded,
+      );
+      this.publishCreatedEntity(entity, this.#bundleAdded, addedCount, undefined);
+      return entity;
+    } catch (error) {
+      if (entity !== undefined) {
+        for (let i = 0; i < count; i++) this.#bundleAdded[i] = this.#bundleEntries[i]!.instance;
+        this.discardCreatedEntity(entity, this.#bundleAdded, count);
+      }
+      throw error;
+    } finally {
+      this.#clearBundleEntries();
+    }
+  }
+
+  /**
    * Create an entity and atomically attach a bundle.
    * The bundle is validated before capacity is checked, and the entity is placed straight into its
    * final archetype so it is never observed in (or reported as exiting) the root archetype.

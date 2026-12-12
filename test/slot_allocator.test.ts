@@ -102,6 +102,59 @@ Deno.test("SlotAllocator restore replays allocation order from occupancy and cur
   assertEquals(acquireAll(replay, 6), expected, "the same slots are issued in the same order");
 });
 
+Deno.test("SlotAllocator acquireAt claims a free slot and rejects a live or out-of-range one", () => {
+  const allocator = new SlotAllocator(4);
+  assert(allocator.acquireAt(2), "a free slot can be claimed");
+  assertStrictEquals(allocator.cursor, 0, "acquireAt leaves the next-fit cursor alone");
+  assertStrictEquals(allocator.acquire(), 0, "ordinary acquire still starts at the cursor");
+  assert(!allocator.acquireAt(2), "a live slot is rejected");
+  assert(!allocator.acquireAt(-1) && !allocator.acquireAt(4) && !allocator.acquireAt(1.5), "out of range is rejected");
+  assertStrictEquals(allocator.occupiedCount, 2, "rejected claims change nothing");
+});
+
+Deno.test("SlotAllocator reserved slots are skipped by acquire and claimed by acquireAt", () => {
+  const allocator = new SlotAllocator(5, { reserved: 2 });
+  assertStrictEquals(allocator.reserved, 2, "reserved band");
+  assertEquals(acquireAll(allocator, 3), [2, 3, 4], "ordinary acquire stays above the band");
+  assertStrictEquals(allocator.acquire(), -1, "the eligible slots are full");
+  assertStrictEquals(allocator.acquirableCount(), 0, "reserved free slots are not acquirable");
+  assert(allocator.acquireAt(0) && allocator.acquireAt(1), "acquireAt claims the reserved band");
+  assertStrictEquals(allocator.acquire(), -1, "still nothing eligible");
+  allocator.release(3);
+  assertStrictEquals(allocator.acquire(), 3, "a freed eligible slot is issued");
+});
+
+Deno.test("SlotAllocator veto skips a free slot until it is cleared, and acquireAt ignores it", () => {
+  const allocator = new SlotAllocator(4);
+  const blocked = new Set<number>([0, 1]);
+  allocator.setReuseVeto((slot) => blocked.has(slot));
+  assertEquals(acquireAll(allocator, 2), [2, 3], "vetoed slots are skipped");
+  assertStrictEquals(allocator.acquire(), -1, "every other slot is occupied");
+  assertStrictEquals(allocator.acquirableCount(), 0, "vetoed free slots are not acquirable");
+  assert(allocator.acquireAt(0), "acquireAt ignores the veto");
+  blocked.delete(1);
+  allocator.release(2);
+  assertStrictEquals(allocator.acquire(), 1, "a slot is issued once the veto lets it go");
+  allocator.setReuseVeto(null);
+  allocator.release(3);
+  assertStrictEquals(allocator.acquire(), 2, "clearing the veto resumes next-fit at the cursor");
+  assertStrictEquals(allocator.acquire(), 3, "then the slot freed above the cursor");
+});
+
+Deno.test("SlotAllocator lowest-free takes the smallest eligible slot", () => {
+  const allocator = new SlotAllocator(5, { policy: "lowest-free", reserved: 1 });
+  assertStrictEquals(allocator.policy, "lowest-free", "policy");
+  assertEquals(acquireAll(allocator, 3), [1, 2, 3], "lowest free above the reserved band");
+  allocator.release(2);
+  allocator.release(1);
+  assertStrictEquals(allocator.cursor, 0, "lowest-free does not move the next-fit cursor");
+  assertStrictEquals(allocator.acquire(), 1, "the smallest eligible hole is reissued");
+  assertStrictEquals(allocator.acquire(), 2, "then the next hole");
+  allocator.setReuseVeto((slot) => slot === 4);
+  assertStrictEquals(allocator.acquire(), -1, "the only remaining slot is vetoed");
+  assert(allocator.acquireAt(0), "the reserved slot is still claimable");
+});
+
 Deno.test("SlotAllocator restore masks bits past the size and resets an invalid cursor to 0", () => {
   const allocator = new SlotAllocator(40);
   allocator.restore([0xffffffff, 0xffffffff], 5);

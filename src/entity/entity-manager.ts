@@ -12,7 +12,7 @@ import {
   type SlotIndex,
 } from "@/entity/entity.ts";
 import { EntityIteratorPool } from "@/entity/pooled-entity-iterator.ts";
-import { SlotAllocator } from "@/entity/slot-allocator.ts";
+import { type SlotAllocationPolicy, SlotAllocator, type SlotAllocatorOptions } from "@/entity/slot-allocator.ts";
 import { isUint32 } from "@/utils.ts";
 
 /** An EntityManager is responsible for creating and destroying entities */
@@ -42,7 +42,7 @@ export class EntityManager {
    * @param capacity - The maximum number of entities allowed in the pool (inclusive)
    * @throws {SpecError} - If the capacity is not a positive integer no greater than {@link EntityManager.MAX_CAPACITY}
    */
-  constructor(capacity: number) {
+  constructor(capacity: number, options?: SlotAllocatorOptions) {
     if (isUint32(capacity) === false) {
       throw new SpecError("EntityManager capacity must be a number (uint32)");
     }
@@ -52,7 +52,7 @@ export class EntityManager {
       );
     }
     this.#capacity = capacity;
-    this.#slots = new SlotAllocator(capacity);
+    this.#slots = new SlotAllocator(capacity, options);
     this.#generation = new Uint32Array(capacity);
     this.#nextGeneration = new Uint32Array(capacity);
   }
@@ -74,15 +74,67 @@ export class EntityManager {
 
   /**
    * Create a new entity.
-   * Slots are reused next-fit (see {@link SlotAllocator}): a freed slot is reissued only after the allocator has swept
-   * past every other free slot, so handle generations wrap only after about 32,768 x (free slots) creations.
-   * @returns The new packed {@link Entity}, or `undefined` if the pool is full
+   * The allocator policy chooses the slot (default next-fit; see {@link SlotAllocator}). Reserved slots and slots a
+   * reuse veto rejects are skipped. Next-fit reissues a freed slot only after it has swept past every other eligible
+   * slot, so handle generations wrap only after about 32,768 x (eligible free slots) creations.
+   * @returns The new packed {@link Entity}, or `undefined` if no eligible slot is free
    */
   create(): Entity | undefined {
     const slot = this.#slots.acquire();
     if (slot === -1) {
       return undefined;
     }
+    return this.#finishAcquire(slot);
+  }
+
+  /**
+   * Occupy an exact free slot, including a reserved one. Does not move the next-fit cursor and ignores the reuse veto.
+   * @param slot - Raw slot index in `[0, capacity)`
+   * @returns The new packed {@link Entity}
+   * @throws {ArgumentError} - If `slot` is out of range or already live
+   */
+  createAt(slot: number): Entity {
+    const reason = this.#unclaimable(slot);
+    if (reason !== null) throw new ArgumentError(reason);
+    this.#slots.acquireAt(slot);
+    return this.#finishAcquire(slot);
+  }
+
+  /**
+   * Why {@link createAt} would reject `slot`, or `null` when it is a free in-range slot.
+   * Callers that stage other work first use this so a rejected slot does not stage that work.
+   */
+  unclaimable(slot: number): string | null {
+    return this.#unclaimable(slot);
+  }
+
+  /**
+   * Install a reuse veto, or `null` to clear it. `true` makes {@link create} skip that slot. {@link createAt} ignores
+   * it. The predicate is not part of rollback or save state; a caller that wants a delay owns the clock.
+   */
+  setReuseVeto(veto: ((slot: number) => boolean) | null): void {
+    this.#slots.setReuseVeto(veto);
+  }
+
+  /** Policy {@link create} uses. */
+  get slotPolicy(): SlotAllocationPolicy {
+    return this.#slots.policy;
+  }
+
+  /** Slots in `[0, reservedSlots)` are only issued by {@link createAt}. */
+  get reservedSlots(): number {
+    return this.#slots.reserved;
+  }
+
+  #unclaimable(slot: number): string | null {
+    if (!Number.isInteger(slot) || slot < 0 || slot >= this.#capacity) {
+      return `Slot ${slot} is outside 0..${this.#capacity - 1}.`;
+    }
+    if (this.#slots.isOccupied(slot)) return `Slot ${slot} is already live.`;
+    return null;
+  }
+
+  #finishAcquire(slot: number): Entity {
     const generation = this.#nextGeneration[slot]!;
     this.#generation[slot] = generation;
     this.#nextGeneration[slot] = (generation + 1) >>> 0;
@@ -148,9 +200,12 @@ export class EntityManager {
     return this.#slots.occupiedCount;
   }
 
-  /** @returns the number of available entities */
+  /**
+   * @returns how many entities {@link create} can still issue. Reserved slots and vetoed slots are excluded.
+   * With neither, this is `capacity - occupied`.
+   */
   getAvailableCount(): number {
-    return this.#capacity - this.#slots.occupiedCount;
+    return this.#slots.acquirableCount();
   }
 
   /**

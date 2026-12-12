@@ -13,12 +13,30 @@ export type {
 export type { WorldEntityAPI } from "@/types/world-entity-api.ts";
 export type { WorldSystemAPI } from "@/types/world-system-api.ts";
 
+/**
+ * How `entities.create` picks a free slot.
+ *
+ * `next-fit` spreads reuse so handle generations wrap slowly. `lowest-free` always takes the smallest slot that
+ * is not reserved and not vetoed.
+ */
+export type SlotAllocationPolicy = "next-fit" | "lowest-free";
+
 /** The specification for a World */
 export type WorldSpec = {
   /** The maximum capacity of any World */
   capacity: number;
   /** The components to register in the World */
   components: DynamicComponent[];
+  /**
+   * Slots in `[0, reservedSlots)` are never issued by `create`. Claim them with `createAt`.
+   * Default 0. Must be an integer from 0 to `capacity`.
+   */
+  reservedSlots?: number;
+  /**
+   * How `create` picks a free slot. Default `next-fit`.
+   * `lowest-free` reuses the smallest eligible slot, which wraps that slot's generation under churn.
+   */
+  slotPolicy?: SlotAllocationPolicy;
 };
 
 /** The state of a World */

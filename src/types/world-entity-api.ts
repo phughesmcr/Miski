@@ -31,6 +31,24 @@ export type WorldEntityAPI = {
   createOrThrow<const TBundle extends readonly ComponentBundleEntryInput[] = readonly []>(
     bundle?: TBundle & ComponentBundle<TBundle>,
   ): Entity;
+  /**
+   * Occupy an exact free slot, including one `reservedSlots` keeps from {@link create}. Ignores the reuse veto and
+   * does not move the next-fit cursor. An optional bundle is attached atomically, as in {@link create}.
+   * @param slot - Raw slot index in `[0, capacity)`
+   * @throws {ArgumentError} - If `slot` is out of range or already live
+   * @throws {NotRegisteredError | ArgumentError | CapacityError | ComponentDataError} - If the bundle is invalid or
+   * exceeds a component's owner cap
+   */
+  createAt<const TBundle extends readonly ComponentBundleEntryInput[] = readonly []>(
+    slot: SlotIndex,
+    bundle?: TBundle & ComponentBundle<TBundle>,
+  ): Entity;
+  /**
+   * Skip free slots while `veto` returns `true`, or pass `null` to clear it. {@link create} and prefab instantiation
+   * consult it; {@link createAt} does not. The predicate is not saved or rolled back: the caller owns any clock.
+   * It runs once per candidate slot inside allocation, so it must not allocate when spawns are on a hot path.
+   */
+  setReuseVeto(veto: ((slot: number) => boolean) | null): void;
   /** Destroy an entity */
   destroy(entity: Entity): void;
   /**

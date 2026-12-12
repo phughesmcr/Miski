@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- `world.entities.createAt(slot)` occupies an exact free slot, including one
+  held back by `reservedSlots`. It rejects a live or out-of-range slot and does
+  not move the next-fit cursor. `World` accepts `reservedSlots` and
+  `slotPolicy: "next-fit" | "lowest-free"` (default `next-fit`, so generations
+  still wrap slowly). `setReuseVeto(predicate)` makes `create` skip slots the
+  predicate rejects; the predicate is caller-supplied, so no clock lives in
+  the allocator, and `createAt` ignores it. The veto is not part of rollback
+  or save state.
+
 ## 1.0.0-beta.5 — 2026-11-22
 
 - An invalid component, tag, relation or system spec throws a `SpecError`
