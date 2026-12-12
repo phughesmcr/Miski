@@ -37,6 +37,10 @@ export type SlotAllocatorOptions = {
  *
  * Next-fit order depends only on the occupancy bitmap and the cursor, so capturing both is enough to replay it.
  * `lowest-free` ignores the cursor. `acquireAt` claims one exact slot and does not move the cursor.
+ *
+ * It also keeps a high-water mark, one past the highest slot occupied since the last {@link restore}, which
+ * `EntityManager.inSlotOrder` walks up to. Every slot becomes occupied in {@link #take} or {@link restore}, and both
+ * keep the mark; any future acquire path (such as taking a chosen slot) must also go through {@link #take}.
  */
 export class SlotAllocator {
   /** Occupancy bitmap: 1 = occupied. */
@@ -59,6 +63,9 @@ export class SlotAllocator {
   /** Slot where the next next-fit acquisition starts searching (inclusive). Always in `[0, size)`. */
   #cursor: number;
 
+  /** One past the highest slot occupied since the last {@link restore}. Releasing a slot does not lower it. */
+  #highWater: number;
+
   /** When non-null, `true` means `acquire` must skip that free slot. Not consulted by `acquireAt`. */
   #veto: ((slot: number) => boolean) | null = null;
 
@@ -80,6 +87,7 @@ export class SlotAllocator {
     this.#occupiedCount = 0;
     this.#reservedOccupied = 0;
     this.#cursor = 0;
+    this.#highWater = 0;
   }
 
   /** Number of slots managed. */
@@ -105,6 +113,14 @@ export class SlotAllocator {
   /** Policy {@link acquire} uses. */
   get policy(): SlotAllocationPolicy {
     return this.#policy;
+  }
+
+  /**
+   * One past the highest slot occupied since the last {@link restore}, or the mark that restore was given if that is
+   * higher. Releasing the top slot does not lower it.
+   */
+  get highWater(): number {
+    return this.#highWater;
   }
 
   /**
@@ -200,11 +216,15 @@ export class SlotAllocator {
     return ((this.#words[slot >>> 5]! >>> (slot & 31)) & 1) === 1;
   }
 
-  /** Mark a known-free in-range slot occupied. */
+  /**
+   * Mark a known-free in-range slot occupied and raise the high-water mark. The one place a single slot becomes
+   * occupied, so every acquire path (next-fit, lowest-free, veto search, and {@link acquireAt}) raises the mark.
+   */
   #take(slot: number): void {
     this.#words[slot >>> 5] = (this.#words[slot >>> 5]! | (1 << (slot & 31))) >>> 0;
     this.#occupiedCount++;
     if (slot < this.#reserved) this.#reservedOccupied++;
+    if (slot >= this.#highWater) this.#highWater = slot + 1;
   }
 
   /** First eligible free slot at or after `start`, wrapping to the reserved band when `start` is past it. */
@@ -281,13 +301,23 @@ export class SlotAllocator {
   /**
    * Replace occupancy and cursor in place.
    * An out-of-range cursor (including the legacy `-1` for a full pool) restarts the search at slot 0.
+   * The high-water mark becomes `highWater` or one past the highest occupied slot, whichever is higher.
    */
-  restore(occupancy: ArrayLike<number>, cursor: number): void {
+  restore(occupancy: ArrayLike<number>, cursor: number, highWater: number = 0): void {
     const words = this.#words;
     for (let i = 0; i < words.length; i++) words[i] = (occupancy[i] ?? 0) >>> 0;
     words[words.length - 1] = (words[words.length - 1]! & this.#bits.lastChunkMask) >>> 0;
     this.#occupiedCount = this.#bits.getCount(true);
     this.#reservedOccupied = this.#countOccupiedBelow(this.#reserved);
     this.#cursor = Number.isInteger(cursor) && cursor >= 0 && cursor < this.#size ? cursor : 0;
+    let mark = Number.isInteger(highWater) && highWater > 0 ? Math.min(highWater, this.#size) : 0;
+    for (let i = words.length - 1; i >= 0; i--) {
+      const word = words[i]!;
+      if (word === 0) continue;
+      const top = (i << 5) + (32 - Math.clz32(word));
+      if (top > mark) mark = top;
+      break;
+    }
+    this.#highWater = mark;
   }
 }

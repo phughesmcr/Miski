@@ -244,6 +244,10 @@ function constructEntityAPI(host: WorldApiHost): WorldEntityAPI {
       host.destroyEntity(entity);
     },
     getActive: (startSlot?: SlotIndex, endSlot?: SlotIndex) => host.entityManager.getActive(startSlot, endSlot),
+    get highWater(): number {
+      return host.entityManager.highWater;
+    },
+    inSlotOrder: () => host.entityManager.inSlotOrder(),
     getActiveCount: () => host.entityManager.getActiveCount(),
     getAvailableCount: () => host.entityManager.getAvailableCount(),
     isActive: (entity: Entity) => host.entityManager.isActive(entity),

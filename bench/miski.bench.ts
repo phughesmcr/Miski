@@ -470,6 +470,14 @@ Deno.bench({
 });
 
 Deno.bench({
+  name: "iterate entities in slot order - 8K world",
+  group: "entity lifecycle",
+  fn: () => {
+    entitySink ^= countEntities(mixed.world.entities.inSlotOrder());
+  },
+});
+
+Deno.bench({
   name: "destroy entity with 1 component and respawn + refresh",
   group: "entity lifecycle",
   fn: () => {

@@ -434,6 +434,11 @@ world.entities.getAvailableCount();
 
 // Optional active-iteration bounds are raw slots: inclusive start, exclusive end.
 world.entities.getActive(entityIndex(e3));
+
+// Live slot order up to highWater: no packing pass. Holes are skipped. A create
+// at or above the cursor is visited; one behind it is not. getActive is a snapshot.
+for (const entity of world.entities.inSlotOrder()) console.log(entity);
+world.entities.highWater;
 ```
 
 Handle `0` is a valid entity (slot 0, generation 0), so test an optional
