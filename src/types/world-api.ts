@@ -1,8 +1,11 @@
+import type { SlotAllocationPolicy } from "@/entity/slot-allocator.ts";
 import type { DynamicComponent } from "@/types/component.ts";
 import type { World } from "@/world/world.ts";
 import type { WorldComponentAPI } from "@/types/world-component-api.ts";
 import type { WorldEntityAPI } from "@/types/world-entity-api.ts";
 import type { WorldSystemAPI } from "@/types/world-system-api.ts";
+
+export type { SlotAllocationPolicy };
 
 export type { ComponentBundle, ComponentBundleEntryFor, ComponentBundleEntryInput } from "@/types/component-bundle.ts";
 export type {
@@ -19,6 +22,25 @@ export type WorldSpec = {
   capacity: number;
   /** The components to register in the World */
   components: DynamicComponent[];
+  /**
+   * When `true`, numeric columns are views of one SharedArrayBuffer (the `world.sharedMemory` getter).
+   * `PartitionedBuffer` itself extends `ArrayBuffer`, so it cannot be shared; this opts into
+   * `SharedPartitionedBuffer`. Requires `SharedArrayBuffer` (a cross-origin isolated page in browsers).
+   * Only column values are shared: slot occupancy, generations and a capped (sparse) component's slot-to-row map
+   * stay on the creating thread, so a worker cannot tell which slots are live. Column writes are not atomic.
+   * Default `false`.
+   */
+  sharedStorage?: boolean;
+  /**
+   * Slots in `[0, reservedSlots)` are never issued by `create`. Claim them with `createAt`.
+   * Default 0. Must be an integer from 0 to `capacity`.
+   */
+  reservedSlots?: number;
+  /**
+   * How `create` picks a free slot. Default `next-fit`.
+   * `lowest-free` reuses the smallest eligible slot, which wraps that slot's generation under churn.
+   */
+  slotPolicy?: SlotAllocationPolicy;
 };
 
 /** The state of a World */

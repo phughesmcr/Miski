@@ -37,6 +37,7 @@ type WorldApiMutations = Pick<
   | "removeComponentFromEntity"
   | "removeComponentFromEntities"
   | "createEntity"
+  | "createEntityAt"
   | "createEntityWithBundle"
 >;
 
@@ -214,6 +215,14 @@ function constructEntityAPI(host: WorldApiHost): WorldEntityAPI {
       }
       return entity;
     },
+    createAt: (slot: SlotIndex, bundle?: readonly ComponentBundleEntryInput[]) => {
+      host.assertInitialized();
+      return host.mutations.createEntityAt(slot, bundle);
+    },
+    setReuseVeto: (veto: ((slot: number) => boolean) | null) => {
+      host.assertInitialized();
+      host.entityManager.setReuseVeto(veto);
+    },
     instantiate: (prefab: Prefab, overrides?: readonly ComponentBundleEntryInput[]) => {
       host.assertInitialized();
       return host.prefabs.instantiate(prefab, overrides, false);
@@ -235,6 +244,10 @@ function constructEntityAPI(host: WorldApiHost): WorldEntityAPI {
       host.destroyEntity(entity);
     },
     getActive: (startSlot?: SlotIndex, endSlot?: SlotIndex) => host.entityManager.getActive(startSlot, endSlot),
+    get highWater(): number {
+      return host.entityManager.highWater;
+    },
+    inSlotOrder: () => host.entityManager.inSlotOrder(),
     getActiveCount: () => host.entityManager.getActiveCount(),
     getAvailableCount: () => host.entityManager.getAvailableCount(),
     isActive: (entity: Entity) => host.entityManager.isActive(entity),

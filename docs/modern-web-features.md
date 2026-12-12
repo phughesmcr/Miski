@@ -30,7 +30,7 @@ is out of the hot path, and column storage changes go through `@phughesmcr/parti
 | 5 | `Float16Array` columns | `component.ts:21-35`, `schema.ts:22`, `serialization/format.ts` | Feasible and small. f16 within 0–25% of f32 speed on aarch64. Saves without f16 stay byte-identical | Chrome 135, Node 24.0, Deno, Bun 1.1.23 (BCD summary, verify); TS 6.0.3 types it | **Adopted** with partitionedbuffer 0.5.0 |
 | 6 | `scheduler.yield` / `postTask` | `src/scheduler/schedule.ts` | Docs recipe now; opt-in yielding adapter only if frames can exceed 50 ms. Determinism preserved in prototype | `yield`: Chrome 129, Firefox 142, no Safari. `postTask`: Chrome 94, Firefox 101 (verify) | **Docs adopted** (README recipe), adapter later |
 | 7 | `AsyncContext` | `src/system/hook-scope.ts` | Stage 2. Not in Chrome (no flag, no origin trial found), not in Deno 2.9.8. Polyfill not viable | none | **Later**: feature-detected backend when it ships |
-| 8 | Workers + `SharedArrayBuffer` | partitionedbuffer, `scheduler/order.ts` | partitionedbuffer can't back a SAB today. Best-case crossover ≈ 2–3e4 entities (realistically ≥ 5e4); 3.9× at 4e6 with 4 workers | Chrome with cross-origin isolation | **Later**, optional module outside core |
+| 8 | Workers + `SharedArrayBuffer` | partitionedbuffer, `scheduler/order.ts` | `WorldSpec.sharedStorage` puts columns in a SAB (upstream `SharedPartitionedBuffer`); scheduling across workers is not done. Best-case crossover ≈ 2–3e4 entities (realistically ≥ 5e4); 3.9× at 4e6 with 4 workers | Chrome with cross-origin isolation | **Later**, optional module outside core |
 | 9 | `Map.getOrInsert[Computed]` | `archetype.ts:329`, `archetype-manager.ts:208`, `command-buffer.ts:462,655`, `prefab-spawner.ts:175`, `query-manager.ts:225`, `world-save.ts:110` | Every site builds a non-trivial value or would add a closure allocation | Chrome 145, Deno 2.6.7, Bun 1.2.20, **Node 26.0** | **Later**: no measurable gain; revisit at Node floor 26 |
 | 10 | `Uint8Array` `toBase64` / `toHex` | none (`hashHex`/`fnv1a64` format numbers/BigInt, not bytes) | Users can already call `saveWorld(...).toBase64()` | Chrome 140, Deno 2.5, Bun 1.1.22, **Node 25.0** | **Later**: no call site; reconsider a helper at Node floor 25 |
 | 11 | Resizable `ArrayBuffer` / growable SAB | `utils.ts:70`, `relation-store.ts` `#ensureRows`, `archetype.ts` `reserve`, `relation-list.ts:50`, `component-manager.ts` `#allocateList` | Views over resizable buffers are **4–7× slower** per element (growable SAB 20–40×). Prototype: queries unchanged, relation lookups 11–27% slower, no growth gain (doubling already amortizes) | Baseline 2024 | **No** |
@@ -146,8 +146,16 @@ not per entity (see row 16).
   target, so land it only with a stub-backed test (a `createHookScope(backend)` factory). The browser-first hook-scope
   work (hook context argument) may make it optional.
 - **Workers + SAB:**
-  - Upstream: a SAB backing option or a `SharedPartitionedBuffer`. `PartitionedBuffer extends ArrayBuffer`, so it can't
-    be a SAB today.
+  - `PartitionedBuffer extends ArrayBuffer`, so it still cannot be a SAB. Opt in with `WorldSpec.sharedStorage`,
+    which uses upstream `SharedPartitionedBuffer`: the `world.sharedMemory` getter is the `SharedArrayBuffer` plus
+    `getLayout()` for `createPartitionViews`. Column writes are not atomic. Browsers only expose `SharedArrayBuffer` on
+    a cross-origin isolated page.
+  - Only column values are shared. Slot occupancy and generations stay on the creating thread, so a worker cannot tell
+    which slots are live: send it the slot list, or mirror liveness in a shared column. Occupancy lives in a
+    `BooleanArray` that allocates its own words, so sharing it needs an upstream option.
+  - A capped component (`maxOwners` below capacity) is a sparse partition: its rows are packed, and the slot-to-row
+    map is a JS structure on the creating thread. `createPartitionViews` skips it unless passed `{ includeSparse: true }`,
+    and even then a worker cannot tell which row belongs to which slot.
   - Miski exports a cloneable column manifest: component, field, type, byteOffset and length.
   - Optional `reads`/`writes` per system. `order.ts` emits Kahn levels instead of a flat order, and undeclared systems
     act as barriers.

@@ -1,4 +1,5 @@
 import { VERSION } from "@/constants.ts";
+import { type BufferLayout, SharedPartitionedBuffer } from "@phughesmcr/partitionedbuffer";
 import { ArchetypeManager, type ArchetypeManagerSnapshot } from "@/archetype/archetype-manager.ts";
 import { ComponentManager, type ComponentManagerSnapshot } from "@/component/component-manager.ts";
 import { EntityManager, type EntityManagerState } from "@/entity/entity-manager.ts";
@@ -40,7 +41,7 @@ import { captureRollbackState, commitRollbackState, restoreRollbackState } from 
 import { type WorldSaveHost, worldSaveHost } from "@/serialization/host.ts";
 import { constructWorldAPIs } from "./world-api-facade.ts";
 import { noop } from "@/utils.ts";
-import { assertWorldState, isValidWorldSpec } from "./utils.ts";
+import { assertWorldState, describeSharedStorageError, describeSlotOptionsError, isValidWorldSpec } from "./utils.ts";
 import { WorldMutations } from "./world-mutations.ts";
 import { PrefabSpawner } from "@/prefab/prefab-spawner.ts";
 
@@ -285,6 +286,7 @@ export class World {
 
   /** Destroy an entity and clean up its components and archetype */
   #destroyEntity(entity: Entity): void {
+    this.#entityManager.assertNotInReuseVeto();
     if (!this.#entityManager.isActive(entity)) {
       throw new EntityNotFoundError(formatEntityNotActive(entity));
     }
@@ -316,6 +318,15 @@ export class World {
    * @throws {SpecError} - If the provided spec object is invalid
    */
   constructor(spec: WorldSpec) {
+    const sharedError = describeSharedStorageError(spec);
+    if (sharedError !== null) throw new SpecError(`Invalid WorldSpec: ${sharedError}`);
+    if (spec.sharedStorage === true && !SharedPartitionedBuffer.isSupported()) {
+      throw new SpecError(
+        "Invalid WorldSpec: sharedStorage requires SharedArrayBuffer (a cross-origin isolated page)",
+      );
+    }
+    const slotError = describeSlotOptionsError(spec);
+    if (slotError !== null) throw new SpecError(`Invalid WorldSpec: ${slotError}`);
     if (isValidWorldSpec(spec) === false) {
       throw new SpecError("Invalid WorldSpec");
     }
@@ -324,7 +335,10 @@ export class World {
 
     // Internal managers
     const { capacity, components } = spec;
-    this.#entityManager = new EntityManager(capacity);
+    this.#entityManager = new EntityManager(capacity, {
+      reserved: spec.reservedSlots ?? 0,
+      policy: spec.slotPolicy ?? "next-fit",
+    });
     const packSlot = (slot: number) => this.#entityManager.packSlot(slot);
     this.#componentManager = new ComponentManager(
       capacity,
@@ -332,6 +346,7 @@ export class World {
       () => ++this.#revision,
       packSlot,
       (entity) => this.#entityManager.isActive(entity),
+      spec.sharedStorage === true,
     );
 
     this.#archetypeManager = new ArchetypeManager(capacity, components.length, packSlot);
@@ -448,6 +463,16 @@ export class World {
     this.components = APIs.components;
     this.entities = APIs.entities;
     this.systems = APIs.systems;
+  }
+
+  /**
+   * Shared column memory and the layout for `createPartitionViews`, or `null` when columns use a normal ArrayBuffer.
+   * Only column values are shared: slot occupancy and generations are not, so a worker cannot tell which slots are
+   * live, and a capped component's rows (`createPartitionViews(..., { includeSparse: true })`) cannot be matched to
+   * slots off-thread. Typed-array writes are not atomic.
+   */
+  get sharedMemory(): { buffer: SharedArrayBuffer; layout: BufferLayout } | null {
+    return this.#componentManager.sharedMemory();
   }
 
   /** The World's current state */
@@ -695,6 +720,7 @@ export class World {
 
   /** @internal Restore `state` and close the rollback scope that captured it. */
   [restoreRollbackState](state: WorldRollbackState): void {
+    this.#entityManager.assertNotInReuseVeto();
     this.#closeRollbackState(state);
     this.#entityManager.restoreState(state.entities);
     this.#componentManager.restoreSnapshot(state.componentSnapshot);
