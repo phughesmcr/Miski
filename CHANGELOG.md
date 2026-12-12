@@ -26,6 +26,16 @@
   allocator keeps a running count of occupied reserved slots. A veto that
   changes the world throws a `WorldStateError`, and a slot is re-checked after
   the veto answers. `createEcsWorld` accepts `reservedSlots` and `slotPolicy`.
+- `WorldSpec.sharedStorage: true` stores numeric columns in a `SharedArrayBuffer`
+  via `SharedPartitionedBuffer`. The `world.sharedMemory` getter returns that
+  buffer and its layout. `PartitionedBuffer` still extends `ArrayBuffer`, so it
+  cannot itself be shared. The default stays a normal buffer. Sparse owner
+  indexes stay on the creating thread, and column writes are not atomic.
+  Construction throws `SpecError` when `SharedArrayBuffer` is unavailable.
+  `EcsWorld` (`createEcsWorld`) forwards `sharedStorage`. Slot occupancy and
+  generations are not shared, so a worker cannot tell which slots are live, and
+  a capped (sparse) component's rows cannot be matched to slots off-thread.
+  Save/load and rollback write into the shared columns in place.
 - `@phughesmcr/miski/quake-compat` exports `WordBlock`: one contiguous run of
   words per slot, aliased as int and float, with stable vec3 views. It is not
   a Miski component and core does not import it. It does not parse QuakeC or

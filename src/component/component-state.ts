@@ -1,4 +1,9 @@
-import { getPartitionByteSize, Partition, type PartitionedBuffer } from "@phughesmcr/partitionedbuffer";
+import {
+  getPartitionByteSize,
+  Partition,
+  type PartitionedBuffer,
+  type SharedPartitionedBuffer,
+} from "@phughesmcr/partitionedbuffer";
 
 import { $_PARTITION_KEY } from "@/constants.ts";
 import type { Entity, PackSlot } from "@/entity/entity.ts";
@@ -173,7 +178,7 @@ export function createComponentState(
   component: DynamicComponent,
   id: number,
   capacity: number,
-  buffer: PartitionedBuffer,
+  buffer: PartitionedBuffer | SharedPartitionedBuffer,
   links: ComponentStateLinks,
 ): ComponentState {
   const maxOwners = component.maxOwners ?? 0;

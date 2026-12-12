@@ -201,7 +201,12 @@ world.frame(() => { /* … */ }); // refresh always runs after the callback
 ```
 
 Capacity must be between **8** and **65536**. Cozy studio or full stadium —
-your call. `@phughesmcr/miski/quake-compat` is a separate entry, `WordBlock`,
+your call. `sharedStorage: true` keeps numeric columns in one
+`SharedArrayBuffer` (the `world.sharedMemory` getter); the default buffer is
+not shared, and `PartitionedBuffer` cannot be one because it extends
+`ArrayBuffer`. Only column values are shared: which slots are live, their
+generations and a capped component's slot-to-row map stay on the creating
+thread. `@phughesmcr/miski/quake-compat` is a separate entry, `WordBlock`,
 for a VM that wants one entity's words contiguous. Core does not import it.
 
 Await `init()` or `onReady()` before running systems. `onReady()` also waits

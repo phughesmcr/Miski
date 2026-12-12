@@ -78,6 +78,8 @@ export type EcsWorldConfig<
     readonly reservedSlots?: number;
     /** Passed to the {@link World}: how `create` picks a free slot. Default `next-fit`. */
     readonly slotPolicy?: SlotAllocationPolicy;
+    /** Back numeric columns with one SharedArrayBuffer; forwarded to `WorldSpec.sharedStorage`. */
+    readonly sharedStorage?: boolean;
   }
   & (
     | {
@@ -203,6 +205,7 @@ export class EcsWorld<
       // Only present keys are validated, so absent options stay absent.
       ...(config.reservedSlots !== undefined ? { reservedSlots: config.reservedSlots } : {}),
       ...(config.slotPolicy !== undefined ? { slotPolicy: config.slotPolicy } : {}),
+      ...(config.sharedStorage !== undefined ? { sharedStorage: config.sharedStorage } : {}),
     });
     for (const name of keysOf(this.components)) {
       const key = String(name);
