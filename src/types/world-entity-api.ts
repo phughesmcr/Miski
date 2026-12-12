@@ -38,6 +38,18 @@ export type WorldEntityAPI = {
    * Returns a pooled per-call iterator over a snapshot taken now, so nested loops are independent.
    */
   getActive(startSlot?: SlotIndex, endSlot?: SlotIndex): BorrowedEntityIterator;
+  /**
+   * One past the highest slot issued since the last rollback restore or world-save load. Destroying the top entity
+   * does not lower it. A loaded save sets it from the highest live slot, so a trailing hole is dropped.
+   */
+  readonly highWater: number;
+  /**
+   * Live entities in ascending slot order, from 0 up to {@link highWater}.
+   * Holes are skipped and there is no packing pass. The cursor reads the world on each step: destroying an entity it
+   * has not reached drops that entity, and creating one at or above the cursor includes it. Creating one behind the
+   * cursor does not rewind. Nested calls each get a cursor. Unlike {@link getActive}, this is not a snapshot.
+   */
+  inSlotOrder(): BorrowedEntityIterator;
   /** Get the number of active entities */
   getActiveCount(): number;
   /** Get the number of available entities */

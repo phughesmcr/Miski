@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `world.entities.inSlotOrder()` walks live entities in ascending slot order up
+  to `world.entities.highWater`, with no packing pass. The cursor reads
+  occupancy on each step, so a destroy it has not reached is skipped and a
+  create at or above the cursor is visited. `highWater` does not shrink when
+  the top entity is destroyed. Rollback restores it. A world-save load sets it
+  from the highest live slot, so a trailing hole is not preserved. `getActive`
+  is unchanged: it is still a packed snapshot.
+
 ## 1.0.0-beta.5 — 2026-11-22
 
 - An invalid component, tag, relation or system spec throws a `SpecError`

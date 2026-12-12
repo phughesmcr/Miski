@@ -190,3 +190,111 @@ export class SlotPackIteratorPool {
     this.#idle[this.#idleCount++] = iterator;
   }
 }
+
+/**
+ * A per-call cursor that walks raw slots in ascending order up to a live high-water mark.
+ *
+ * It does not copy the live set, so a slot freed before the cursor reaches it is skipped and a slot claimed ahead of
+ * the cursor is visited. A slot claimed behind the cursor is not. Nested calls each get their own cursor. The same
+ * reuse rules as {@link PooledEntityIterator} apply.
+ */
+export class SlotOrderIterator implements IterableIterator<Entity> {
+  #slot = 0;
+  #inUse = false;
+  readonly #pool: SlotOrderIteratorPool;
+  readonly #occupied: (slot: number) => boolean;
+  readonly #pack: PackSlot;
+  readonly #limit: () => number;
+  readonly #result: IteratorResult<Entity> = { value: undefined as unknown as Entity, done: false };
+
+  constructor(
+    pool: SlotOrderIteratorPool,
+    occupied: (slot: number) => boolean,
+    pack: PackSlot,
+    limit: () => number,
+  ) {
+    this.#pool = pool;
+    this.#occupied = occupied;
+    this.#pack = pack;
+    this.#limit = limit;
+  }
+
+  /** Start a pass at slot 0. The limit is read on every step. */
+  open(): this {
+    this.#slot = 0;
+    this.#inUse = true;
+    return this;
+  }
+
+  next(): IteratorResult<Entity> {
+    const result = this.#result;
+    const occupied = this.#occupied;
+    const limit = this.#limit;
+    let slot = this.#slot;
+    let end = limit();
+    while (slot < end) {
+      const current = slot;
+      slot++;
+      this.#slot = slot;
+      if (occupied(current)) {
+        result.value = this.#pack(current);
+        result.done = false;
+        return result;
+      }
+      end = limit();
+    }
+    this.#slot = slot;
+    return this.#finish();
+  }
+
+  return(): IteratorResult<Entity> {
+    return this.#finish();
+  }
+
+  [Symbol.iterator](): IterableIterator<Entity> {
+    return this;
+  }
+
+  #finish(): IteratorResult<Entity> {
+    const result = this.#result;
+    result.value = undefined as unknown as Entity;
+    result.done = true;
+    this.#slot = 0;
+    if (this.#inUse) {
+      this.#inUse = false;
+      this.#pool.release(this);
+    }
+    return result;
+  }
+}
+
+/** Stack of idle {@link SlotOrderIterator}s. The occupied check, packer and limit are shared and allocated once. */
+export class SlotOrderIteratorPool {
+  readonly #idle: SlotOrderIterator[] = [];
+  #idleCount = 0;
+  readonly #occupied: (slot: number) => boolean;
+  readonly #pack: PackSlot;
+  readonly #limit: () => number;
+
+  constructor(occupied: (slot: number) => boolean, pack: PackSlot, limit: () => number) {
+    this.#occupied = occupied;
+    this.#pack = pack;
+    this.#limit = limit;
+  }
+
+  /** Take an idle iterator, or make one, and start it at slot 0. */
+  open(): SlotOrderIterator {
+    const iterator = this.#idleCount > 0 ? this.#idle[--this.#idleCount]! : new SlotOrderIterator(
+      this,
+      this.#occupied,
+      this.#pack,
+      this.#limit,
+    );
+    return iterator.open();
+  }
+
+  /** Return a finished iterator to the pool. */
+  release(iterator: SlotOrderIterator): void {
+    this.#idle[this.#idleCount++] = iterator;
+  }
+}

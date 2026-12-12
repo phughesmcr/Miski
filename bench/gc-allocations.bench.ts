@@ -885,6 +885,18 @@ const scenarios: Scenario[] = [
     entitySink ^= pairs;
   }),
   {
+    name: "inSlotOrder live iteration",
+    iterations: 5_000,
+    maxSteadyStateBeforeGcBytesPerIter: ZERO_ALLOC_BUDGET_BYTES_PER_ITER,
+    // Same as getActive: the 8K walk tiers up late, and an isolated run compiles during a measured round
+    // (about 3 KiB) unless warmup is split across collections.
+    warmupIterations: 60_000,
+    warmupCollections: 4,
+    fn: () => {
+      entitySink ^= countEntities(mixed.world.entities.inSlotOrder());
+    },
+  },
+  {
     name: "getActive dense iteration",
     iterations: 5_000,
     maxSteadyStateBeforeGcBytesPerIter: ZERO_ALLOC_BUDGET_BYTES_PER_ITER,
