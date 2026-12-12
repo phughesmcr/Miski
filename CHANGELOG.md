@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `world.entities.inSlotOrder()` walks live entities in ascending slot order up
+  to `world.entities.highWater`, with no packing pass. The cursor reads
+  occupancy on each step, so a destroy it has not reached is skipped and a
+  create at or above the cursor is visited. `highWater` does not shrink when
+  the top entity is destroyed. Rollback restores it. A world-save load sets it
+  from the highest live slot, so a trailing hole is not preserved. `getActive`
+  is unchanged: it is still a packed snapshot. The slot allocator keeps the
+  mark where a slot becomes occupied (acquire and restore), so every creation
+  route raises it, and the walk reads occupancy a word at a time to skip runs
+  of free slots (8K-world walk 48.0 to about 32.5 µs).
+
 - `world.entities.createAt(slot)` occupies an exact free slot, including one
   held back by `reservedSlots`. It rejects a live or out-of-range slot and does
   not move the next-fit cursor. `World` accepts `reservedSlots` and

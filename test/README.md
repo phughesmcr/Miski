@@ -45,6 +45,7 @@ Runtime tests live in `*.test.ts` files and run via `deno test` (see `deno.json`
 | `command_buffer_relations.test.ts` | `CommandBuffer` relate/unrelate (pending entities at either end, skipped dead ends, queue-time validation, annotated failures), relation components rejected when queued, and pending entities as `field.entity()` values |
 | `slot_set.test.ts` | `SlotSet`: lazy allocation, doubling growth up to its maximum, swap-remove, clear and assign without stale members |
 | `slot_allocator.test.ts` | `SlotAllocator`: next-fit acquire and wrap, -1 when full, no-op release, clamped `occupiedIndicesInto`, live vs copied words, `restore` masking, cursor validation and replay |
+| `slot_order_iteration.test.ts` | `inSlotOrder`: ascending slots, holes, mid-loop create and destroy, high-water rollback, trailing hole dropped on load, `createAt` and reserved or lowest-free creates raising the mark |
 | `relation_list.test.ts` | `RelationList`: parallel entity / slot / row / depth buffers, doubling growth capped at capacity, 8- vs 16-bit slots, `clear`, reusable `iterate()`, `each()`, nested iteration |
 | `transition_window.test.ts` | `TransitionWindow`: first touch wins, stale and untouched handles have no origin, first-touch order, `clear`, `capture` / `restore` as an independent copy |
 | `field_codec.test.ts` | Field codecs: which descriptors lower to bool / enum / entity, side-field defaults, encode validation and error messages, decoding dead references as `null`, side-value validation |
