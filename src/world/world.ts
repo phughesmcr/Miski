@@ -40,7 +40,7 @@ import { captureRollbackState, commitRollbackState, restoreRollbackState } from 
 import { type WorldSaveHost, worldSaveHost } from "@/serialization/host.ts";
 import { constructWorldAPIs } from "./world-api-facade.ts";
 import { noop } from "@/utils.ts";
-import { assertWorldState, isValidWorldSpec } from "./utils.ts";
+import { assertWorldState, describeDirtySlotsError, isValidWorldSpec } from "./utils.ts";
 import { WorldMutations } from "./world-mutations.ts";
 import { PrefabSpawner } from "@/prefab/prefab-spawner.ts";
 
@@ -316,6 +316,8 @@ export class World {
    * @throws {SpecError} - If the provided spec object is invalid
    */
   constructor(spec: WorldSpec) {
+    const dirtyError = describeDirtySlotsError(spec);
+    if (dirtyError !== null) throw new SpecError(`Invalid WorldSpec: ${dirtyError}`);
     if (isValidWorldSpec(spec) === false) {
       throw new SpecError("Invalid WorldSpec");
     }
@@ -332,6 +334,7 @@ export class World {
       () => ++this.#revision,
       packSlot,
       (entity) => this.#entityManager.isActive(entity),
+      spec.dirtySlots === true,
     );
 
     this.#archetypeManager = new ArchetypeManager(capacity, components.length, packSlot);

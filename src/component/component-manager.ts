@@ -10,6 +10,7 @@ import {
   formatComponentNotRegistered,
   maxOwnersError,
   NotRegisteredError,
+  WorldStateError,
 } from "@/errors.ts";
 import type { DynamicComponent, DynamicComponentInstance } from "@/types/component.ts";
 import { type Entity, entityIndex } from "@/entity/entity.ts";
@@ -26,6 +27,7 @@ import {
 import {
   type ComponentState,
   createComponentState,
+  DIRTY_SLOTS_DISABLED,
   getComponentStorageSize,
   type SparseColumn,
 } from "./component-state.ts";
@@ -91,6 +93,8 @@ export class ComponentManager {
   #nextWorldRevision: () => number;
   /** Canonical entity liveness check supplied by the owning world. */
   #isActive: (entity: Entity) => boolean;
+  /** When true, API writes record a sticky per-slot dirty bit. Direct column stores do not. */
+  #trackDirty: boolean;
   /** Tracking callbacks used by rollback restore (allocated once). */
   readonly #snapshotHooks: ComponentSnapshotRestoreHooks = {
     ownerFlags: (state) => this.#ownerFlags(state),
@@ -105,6 +109,7 @@ export class ComponentManager {
    * @param nextWorldRevision - Optional monotonic world revision bump
    * @param packSlot - Packs a live slot into an entity handle (defaults to generation 0)
    * @param isActive - Validates canonical live entity handles
+   * @param trackDirty - Record sticky dirty slots for API writes
    */
   constructor(
     capacity: number,
@@ -112,6 +117,7 @@ export class ComponentManager {
     nextWorldRevision: () => number = () => 0,
     packSlot: PackSlot = (slot) => packEntity(slot, 0),
     isActive: (entity: Entity) => boolean = (entity) => Number.isInteger(entity) && entity >= 0 && entity < capacity,
+    trackDirty = false,
   ) {
     // create the storage buffer
     const storageSize = components.reduce((acc, component) => acc + getComponentStorageSize(component, capacity), 0);
@@ -121,6 +127,7 @@ export class ComponentManager {
     this.#nextWorldRevision = nextWorldRevision;
     this.#iterators = new SlotPackIteratorPool(packSlot);
     this.#isActive = isActive;
+    this.#trackDirty = trackDirty;
     this.#registryByName = Object.create(null);
     this.#publicRegistry = {};
     this.#states = [];
@@ -138,7 +145,7 @@ export class ComponentManager {
           if (state !== undefined && state.ownerFlags?.[slot] === 1) this.#markChanged(state, slot);
         },
         getRevision: () => this.#states[id]?.revision ?? 0,
-      });
+      }, trackDirty);
       this.#states.push(state);
       if (state.sideKeys.length > 0) this.#sideStates.push(state);
       this.#registryByName[component.name] = state.instance;
@@ -258,6 +265,9 @@ export class ComponentManager {
   /** Mark a data component changed once per entity per refresh window. */
   #markChanged(state: ComponentState, slot: number): void {
     this.#bumpRevision(state);
+    // Sticky dirty bits survive refresh. Direct `partitions[key][slot] =` stores never reach here.
+    const dirty = state.dirty;
+    if (dirty !== null && !dirty.has(slot)) dirty.add(slot);
     const changed = state.changed;
     if (state.instance.storage === null || changed.has(slot)) return;
     changed.add(slot);
@@ -614,6 +624,24 @@ export class ComponentManager {
   }
 
   /**
+   * Entities whose storage was written through the API since the last `clearDirty`.
+   * Not cleared by refresh. Empty for a tag.
+   * @throws {WorldStateError} If the world was not constructed with `dirtySlots: true`
+   * @throws {NotRegisteredError} If the component is not registered
+   * @internal
+   */
+  getDirty<
+    TValue extends SchemaOrNull,
+    TStorage extends SchemaOrNull = TValue,
+  >(component: Component<TValue, TStorage> | string): IterableIterator<Entity> {
+    if (!this.#trackDirty) throw new WorldStateError(DIRTY_SLOTS_DISABLED);
+    const state = this.#states[this.getInstanceOrThrow(component).id]!;
+    const dirty = state.dirty;
+    if (dirty === null) return this.#iterators.open(state.changed, 0);
+    return this.#iterators.open(dirty, dirty.count);
+  }
+
+  /**
    * Get an iterable of all entities with a given component
    * @param component The component to get entities for
    * @returns An iterable of entities
@@ -863,6 +891,8 @@ export class ComponentManager {
     if (instance.storage !== null) {
       const changed = state.changed;
       if (changed.has(slot)) changed.remove(slot);
+      const dirty = state.dirty;
+      if (dirty !== null && dirty.has(slot)) dirty.remove(slot);
     }
     this.#bumpRevision(state);
     // Every column of a capped component shares one slot -> row index, so one delete unmaps the whole row.

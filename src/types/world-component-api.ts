@@ -86,6 +86,33 @@ export type WorldComponentAPI = {
     component: Component<TValue, TStorage> | string,
   ): BorrowedEntityIterator;
   /**
+   * `true` when an owning entity was written through the storage API since the last {@link clearDirty}.
+   * A direct `storage.partitions` store does not set the bit. `refresh` does not clear it.
+   * @throws {WorldStateError} If the world was constructed without `dirtySlots: true`
+   * @throws {NotRegisteredError} If the component is not registered
+   */
+  isDirty<TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+    component: Component<TValue, TStorage> | string,
+    entity: Entity,
+  ): boolean;
+  /**
+   * Clear one entity's dirty bit, or every dirty bit of the component when `entity` is omitted.
+   * @throws {WorldStateError} If the world was constructed without `dirtySlots: true`
+   * @throws {NotRegisteredError} If the component is not registered
+   */
+  clearDirty<TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+    component: Component<TValue, TStorage> | string,
+    entity?: Entity,
+  ): void;
+  /**
+   * Entities with a dirty bit set. Not cleared by `refresh`. A borrowed iterator, like {@link getChanged}.
+   * @throws {WorldStateError} If the world was constructed without `dirtySlots: true`
+   * @throws {NotRegisteredError} If the component is not registered
+   */
+  getDirty<TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+    component: Component<TValue, TStorage> | string,
+  ): BorrowedEntityIterator;
+  /**
    * Read a copy of an entity's component data (world-level guarded tier). Allocates one object per call; prefer
    * {@link readDataInto} in loops.
    * @param component - The component to read

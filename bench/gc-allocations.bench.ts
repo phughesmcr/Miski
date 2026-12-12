@@ -424,6 +424,13 @@ const positionReadOut = { x: 0, y: 0 };
 const transitionVelocityData = { x: 1, y: -1 };
 const mutationEntity = mixed.entities[128]!;
 const mutationSlot = entityIndex(mutationEntity);
+const dirtyColumn = new Component({ name: "gcDirtyColumn", schema: { x: Float32Array } });
+const dirtyWorld = new World({ capacity: 16, components: [dirtyColumn], dirtySlots: true });
+await dirtyWorld.init();
+const dirtyEntity = dirtyWorld.entities.createOrThrow();
+dirtyWorld.components.add(dirtyColumn, dirtyEntity);
+const dirtyInstance = dirtyWorld.components.getInstanceOrThrow(dirtyColumn);
+let dirtyValue = 0;
 const healthOwnerEntity = mixed.entities[129]!;
 const transitionEntity = mustCreateEntity(lifecycle.world);
 const enteredExitedEntity = mustCreateEntity(transitionTracking.world);
@@ -850,6 +857,10 @@ const scenarios: Scenario[] = [
   budgeted("instance.set numeric writes with changed tracking", 250_000, () => {
     positionInstance.set(mutationEntity, "x", numericSink++);
     positionInstance.set(mutationEntity, "y", -numericSink);
+  }),
+  budgeted("dirty slot set and clear", 250_000, () => {
+    dirtyInstance.set(dirtyEntity, "x", dirtyValue++);
+    dirtyInstance.clearDirty(dirtyEntity);
   }),
   budgeted("setData with reused data object", 250_000, () => {
     positionData.x = numericSink++;

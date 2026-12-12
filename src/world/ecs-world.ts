@@ -73,6 +73,8 @@ export type EcsWorldConfig<
     readonly capacity: number;
     /** Relations by name; each becomes a {@link Relation} on {@link EcsWorld.relations}. */
     readonly relations?: R;
+    /** Sticky per-slot dirty bits for API writes. See {@link WorldSpec.dirtySlots}. */
+    readonly dirtySlots?: boolean;
   }
   & (
     | {
@@ -192,7 +194,11 @@ export class EcsWorld<
       }
     }
     Object.freeze(this.relations);
-    this.world = new World({ capacity: config.capacity, components: componentList });
+    this.world = new World({
+      capacity: config.capacity,
+      components: componentList,
+      dirtySlots: config.dirtySlots === true,
+    });
     for (const name of keysOf(this.components)) {
       const key = String(name);
       (this.storage as Record<string, unknown>)[key] = this.world.components.getInstanceOrThrow(

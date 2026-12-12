@@ -24,7 +24,15 @@ export function isValidWorldSpec(spec: unknown): spec is WorldSpec {
   const { capacity, components } = spec;
   return isPositiveUint32(capacity) && capacity >= MIN_WORLD_CAPACITY && capacity <= MAX_WORLD_CAPACITY &&
     isValidComponentArray(components) &&
-    components.length > 0 && hasUniqueComponentNames(components);
+    components.length > 0 && hasUniqueComponentNames(components) &&
+    describeDirtySlotsError(spec) === null;
+}
+
+/** Why `dirtySlots` is rejected, or `null` when it is absent or a boolean. */
+export function describeDirtySlotsError(spec: unknown): string | null {
+  if (isObject(spec) === false || !Object.prototype.hasOwnProperty.call(spec, "dirtySlots")) return null;
+  if (typeof spec["dirtySlots"] !== "boolean") return "dirtySlots must be a boolean";
+  return null;
 }
 
 /**

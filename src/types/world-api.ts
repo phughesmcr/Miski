@@ -19,6 +19,13 @@ export type WorldSpec = {
   capacity: number;
   /** The components to register in the World */
   components: DynamicComponent[];
+  /**
+   * When `true`, writes through the storage API set a sticky per-slot dirty bit (`isDirty` / `getDirty` /
+   * `clearDirty`). A direct `storage.partitions` store does not: intercepting it needs a Proxy, which allocates
+   * about half a byte per write and misses the hot-path budget. Default `false`, so worlds that never read the
+   * bits allocate none.
+   */
+  dirtySlots?: boolean;
 };
 
 /** The state of a World */

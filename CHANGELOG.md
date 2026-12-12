@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- `WorldSpec.dirtySlots: true` records a sticky per-slot dirty bit for writes
+  through the storage API (`set`, `setData`, the proxy, `markChanged`).
+  `isDirty`, `clearDirty` and `getDirty` read and clear it. `refresh` does not.
+  A direct `storage.partitions` store is not dirty: a Proxy that intercepted
+  the store allocated about 0.48 bytes per write, over the hot-path budget once
+  a tick writes more than one cell. The default is off, so worlds that do not
+  opt in allocate no dirty-slot storage. The bits are not part of a save or a
+  rollback.
+
 ## 1.0.0-beta.5 — 2026-11-22
 
 - An invalid component, tag, relation or system spec throws a `SpecError`

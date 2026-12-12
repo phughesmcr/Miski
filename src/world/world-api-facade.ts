@@ -133,6 +133,20 @@ function constructComponentAPI(host: WorldApiHost): WorldComponentAPI {
     getChanged: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
       component: ComponentReference<TValue, TStorage>,
     ) => host.componentManager.getChanged(component),
+    isDirty: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+      component: ComponentReference<TValue, TStorage>,
+      entity: Entity,
+    ) => host.componentManager.getInstanceOrThrow(component).isDirty(entity),
+    clearDirty: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+      component: ComponentReference<TValue, TStorage>,
+      entity?: Entity,
+    ) => {
+      host.assertInitialized();
+      host.componentManager.getInstanceOrThrow(component).clearDirty(entity);
+    },
+    getDirty: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+      component: ComponentReference<TValue, TStorage>,
+    ) => host.componentManager.getDirty(component),
     getData: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
       component: ComponentReference<TValue, TStorage>,
       entity: Entity,

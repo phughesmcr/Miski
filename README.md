@@ -394,6 +394,15 @@ Attaching a data component marks it changed, with or without a payload. Tags
 skip changed tracking. Need retained IDs outside the hot path? Copy them
 with `Array.from(world.components.getChanged(C))`.
 
+`dirtySlots: true` adds a second tray that `refresh` does not empty. `set`,
+`setData`, the proxy and `markChanged` set `isDirty`; `clearDirty` empties one
+entity or the whole component, and `getDirty` lists them. A direct
+`storage.partitions[key][slot] = value` does not set the bit. Seeing that store
+would wrap the column in a Proxy, which allocates about half a byte per write
+and misses the hot-path budget, so the bit stays with the storage API. The
+default is off and allocates nothing. Dirty bits are not saved and not restored
+by rollback.
+
 ### :ghost: Entities
 
 Packed generational handles (slot + generation). Destroying an entity recycles
