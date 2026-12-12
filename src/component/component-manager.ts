@@ -138,6 +138,12 @@ export class ComponentManager {
           if (state !== undefined && state.ownerFlags?.[slot] === 1) this.#markChanged(state, slot);
         },
         getRevision: () => this.#states[id]?.revision ?? 0,
+        trackRestore: (slot) => {
+          const state = this.#states[id];
+          if (state === undefined) return;
+          if (slot < 0) this.#bumpRevision(state);
+          else if (state.ownerFlags?.[slot] === 1) this.#markChanged(state, slot);
+        },
       });
       this.#states.push(state);
       if (state.sideKeys.length > 0) this.#sideStates.push(state);

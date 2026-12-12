@@ -1,7 +1,7 @@
 /// <reference lib="deno.ns" />
 
-import { ArgumentError, Component, entityIndex, field, SnapshotRing, SpecError, World } from "../mod.ts";
-import { assert, assertEquals, assertThrows } from "./helpers.ts";
+import { ArgumentError, Component, entityIndex, field, Query, SnapshotRing, SpecError, World } from "../mod.ts";
+import { assert, assertEquals, assertThrows, ids } from "./helpers.ts";
 
 const Position = new Component({ name: "ringPosition", schema: { x: Float32Array, y: Float32Array } });
 const Health = new Component({ name: "ringHealth", schema: { hp: Int32Array } });
@@ -62,4 +62,57 @@ Deno.test("SnapshotRing rejects a bad depth and a non-numeric column", async () 
   assertThrows(() => new SnapshotRing([], 1), SpecError, "at least one");
   assertThrows(() => new SnapshotRing([label], 2), SpecError, "string or object");
   assert(world.components.isRegistered(Health), "rejection does not unregister the component");
+});
+
+Deno.test("restore bumps the revision and marks restored owners changed", async () => {
+  const world = new World({ capacity: 16, components: [Position, Health] });
+  await world.init();
+  const moved = world.entities.createOrThrow();
+  const still = world.entities.createOrThrow();
+  world.components.add(Position, moved, { x: 1, y: 2 });
+  world.components.add(Position, still, { x: 5, y: 5 });
+  world.components.add(Health, moved, { hp: 7 });
+  const position = world.components.getInstanceOrThrow(Position);
+  const health = world.components.getInstanceOrThrow(Health);
+  const positionQuery = new Query({ all: [Position] });
+  const healthQuery = new Query({ all: [Health] });
+  const ring = new SnapshotRing([position, health], 2);
+  world.refresh();
+  ring.capture();
+
+  // An unchanged restore leaves revisions and the changed window alone.
+  const quietRevision = world.queryRevision(positionQuery);
+  const quietInstanceRevision = position.revision;
+  ring.restore();
+  assertEquals(world.queryRevision(positionQuery), quietRevision, "an unchanged restore keeps the query revision");
+  assertEquals(position.revision, quietInstanceRevision, "an unchanged restore keeps the instance revision");
+  assertEquals(ids(world.components.getChanged(Position)), [], "an unchanged restore marks nothing");
+
+  const slot = entityIndex(moved);
+  position.storage.partitions.x[slot] = 9;
+  world.refresh();
+  const before = world.queryRevision(positionQuery);
+  const healthBefore = world.queryRevision(healthQuery);
+  ring.restore();
+  assertEquals(position.storage.partitions.x[slot], 1, "x restored");
+  assert(world.queryRevision(positionQuery) > before, "restore moves the query revision");
+  assert(position.revision > quietInstanceRevision, "restore bumps the instance revision");
+  assertEquals(ids(world.components.getChanged(Position)), [moved], "only the restored owner is changed");
+  assertEquals(world.queryRevision(healthQuery), healthBefore, "a component whose cells match is untouched");
+  assertEquals(ids(world.components.getChanged(Health)), [], "a matching component marks nothing");
+});
+
+Deno.test("restoring a non-owner cell bumps the revision without marking it changed", async () => {
+  const world = new World({ capacity: 16, components: [Health] });
+  await world.init();
+  const health = world.components.getInstanceOrThrow(Health);
+  const query = new Query({ all: [Health] });
+  const ring = new SnapshotRing([health], 1);
+  ring.capture();
+  health.storage.partitions.hp[3] = 4;
+  const before = world.queryRevision(query);
+  ring.restore();
+  assertEquals(health.storage.partitions.hp[3], 0, "the stray cell is restored");
+  assert(world.queryRevision(query) > before, "the component revision moves");
+  assertEquals(ids(world.components.getChanged(Health)), [], "a non-owner is never reported changed");
 });

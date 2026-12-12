@@ -9,6 +9,7 @@ import type {
 } from "@/types/partitions.ts";
 import { type Entity, entityIndex } from "@/entity/entity.ts";
 import { hasOwnProperty } from "@/utils.ts";
+import { $_RAW_RESTORE_KEY } from "@/constants.ts";
 import type { ColumnWriter } from "./storage-proxy.ts";
 import type { Component } from "./component.ts";
 
@@ -36,6 +37,9 @@ export class ComponentInstance<
 
   /** Revision provider */
   readonly #getRevision: () => number;
+
+  /** Raw-restore tracker: marks an owner slot changed (non-owners are ignored), or bumps the revision for -1 */
+  readonly #trackRestore: (slot: number) => void;
 
   /** Shared per-column writers (null-prototype), or `null` for tag components */
   readonly #writers: Readonly<Record<string, ColumnWriter>> | null;
@@ -73,11 +77,12 @@ export class ComponentInstance<
    * @param spec The ComponentInstance's specification
    */
   constructor(spec: ComponentInstanceSpec<TValue, TStorage>) {
-    const { has, id, markChanged, proxy, storage, type, getRevision, decode, writers, capacity } = spec;
+    const { has, id, markChanged, proxy, storage, type, getRevision, trackRestore, decode, writers, capacity } = spec;
     this.id = id;
     this.#has = has;
     this.#markChanged = markChanged;
     this.#getRevision = getRevision ?? (() => 0);
+    this.#trackRestore = trackRestore ?? (() => {});
     this.#decode = decode;
     this.#writers = writers ?? null;
     this.#capacity = capacity;
@@ -108,6 +113,15 @@ export class ComponentInstance<
   /** Mark an owning data component entity as changed. */
   markChanged(entity: Entity): boolean {
     return this.#markChanged(entity);
+  }
+
+  /**
+   * @internal
+   * Track a raw column write made by engine code (`SnapshotRing.restore`): a slot from 0 marks an owner changed and
+   * bumps the revision (a non-owner slot is ignored, as raw writes are); -1 bumps the revision alone.
+   */
+  [$_RAW_RESTORE_KEY](slot: number): void {
+    this.#trackRestore(slot);
   }
 
   /**

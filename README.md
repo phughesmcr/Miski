@@ -394,11 +394,16 @@ Attaching a data component marks it changed, with or without a payload. Tags
 skip changed tracking. Need retained IDs outside the hot path? Copy them
 with `Array.from(world.components.getChanged(C))`.
 
-`SnapshotRing` keeps N copies of a subset of dense numeric columns and copies
-them in place. `capture()` stores the current cells; `restore(1)` puts the
-latest capture back, and a higher age walks the ring. It does not restore
-ownership, archetypes, or string / object columns, and it allocates only when
-it is constructed.
+`SnapshotRing` keeps N copies of the dense numeric columns of a subset of
+components and copies them in place. Each listed component's columns are
+copied whole, at world capacity, so a ring holds `depth * capacity` cells per
+column. `capture()` stores the current cells; `restore(1)` puts the latest
+capture back, and a higher age walks the ring. Restore bumps the revision of
+each component whose cells differed and marks the differing owners changed,
+so `queryRevision` and `getChanged` see it. It does not restore ownership,
+archetypes, or string / object columns, and it allocates only when it is
+constructed. Cells are restored by slot without generations: an entity that
+reuses a slot after the capture receives the old occupant's values.
 
 ### :ghost: Entities
 

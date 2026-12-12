@@ -1,3 +1,4 @@
+import { $_RAW_RESTORE_KEY } from "@/constants.ts";
 import { ArgumentError, SpecError } from "@/errors.ts";
 import type { DynamicComponentInstance } from "@/types/component.ts";
 import type { TypedArray, TypedArrayConstructor } from "@/types/partitions.ts";
@@ -5,17 +6,31 @@ import type { TypedArray, TypedArrayConstructor } from "@/types/partitions.ts";
 type RingColumn = {
   readonly source: TypedArray;
   readonly copies: readonly TypedArray[];
+  /** Index into the ring's instances of the component this column belongs to. */
+  readonly owner: number;
 };
 
 /**
- * A preallocated ring of numeric column copies for a subset of component instances.
+ * A preallocated ring of numeric column copies for a subset of a world's components.
  *
- * {@link capture} and {@link restore} copy typed arrays in place. Nothing is allocated per call after construction.
- * String and object columns, tag components and capped (sparse) columns are rejected: this ring restores raw cell
- * values, not ownership, archetypes or side-column objects. A component left out of the ring is not read or written.
+ * "Subset" means a subset of components: every dense numeric column of each listed component is copied whole, at the
+ * world's capacity length, so a ring costs `depth * capacity * bytesPerField` for each column. {@link capture} and
+ * {@link restore} copy typed arrays in place. Nothing is allocated per call after construction. String and object
+ * columns, tag components and capped (sparse) columns are rejected: this ring restores raw cell values, not
+ * ownership, archetypes or side-column objects. A component left out of the ring is not read or written.
+ *
+ * {@link restore} tracks what it writes: each component with a cell that differs from the capture gets a new revision
+ * (so `queryRevision` moves), and each owner slot whose cell differs is marked changed (so `getChanged` reports it).
+ *
+ * Cells are restored by slot. The ring stores no entity generations, so it cannot tell that a slot was freed and
+ * reused since the capture: the new occupant gets the old occupant's values. Restore before slots can be reused (for
+ * example inside one tick), or pair the ring with a world rollback scope when entities are created or destroyed.
  */
 export class SnapshotRing {
   readonly #columns: readonly RingColumn[];
+  readonly #instances: readonly DynamicComponentInstance[];
+  /** Per-instance "a restored cell differed" flags, reused by every {@link restore}. */
+  readonly #dirty: Uint8Array;
   readonly #depth: number;
   /** Index the next {@link capture} overwrites. */
   #next = 0;
@@ -62,10 +77,12 @@ export class SnapshotRing {
         const copies: TypedArray[] = [];
         const Ctor = source.constructor as TypedArrayConstructor;
         for (let slot = 0; slot < depth; slot++) copies.push(new Ctor(source.length));
-        columns.push({ source, copies });
+        columns.push({ source, copies, owner: i });
       }
     }
     this.#columns = columns;
+    this.#instances = instances.slice();
+    this.#dirty = new Uint8Array(instances.length);
     this.#depth = depth;
   }
 
@@ -92,7 +109,8 @@ export class SnapshotRing {
   }
 
   /**
-   * Copy a stored capture back over the live columns.
+   * Copy a stored capture back over the live columns. Cells that differ are written, their owners are marked changed
+   * and each affected component's revision is bumped; cells already equal (by `Object.is`) are left untouched.
    * @param age - 1 is the most recent capture. Must be from 1 to {@link count}.
    * @throws {ArgumentError} If `age` is outside the stored captures
    */
@@ -102,9 +120,26 @@ export class SnapshotRing {
     }
     const slot = (this.#next - age + this.#depth) % this.#depth;
     const columns = this.#columns;
+    const instances = this.#instances;
+    const dirty = this.#dirty;
+    dirty.fill(0);
     for (let i = 0; i < columns.length; i++) {
       const column = columns[i]!;
-      column.source.set(column.copies[slot]!);
+      const source = column.source;
+      const copy = column.copies[slot]!;
+      const instance = instances[column.owner]!;
+      let differed = 0;
+      for (let cell = 0; cell < source.length; cell++) {
+        const value = copy[cell]!;
+        if (Object.is(source[cell], value)) continue;
+        source[cell] = value as never;
+        instance[$_RAW_RESTORE_KEY](cell);
+        differed = 1;
+      }
+      if (differed === 1) dirty[column.owner] = 1;
+    }
+    for (let i = 0; i < instances.length; i++) {
+      if (dirty[i] === 1) instances[i]![$_RAW_RESTORE_KEY](-1);
     }
   }
 }

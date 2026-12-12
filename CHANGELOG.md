@@ -6,6 +6,10 @@
   columns of a component subset. `capture` and `restore` allocate nothing
   after construction. String and object columns, tags and capped columns are
   rejected. Ownership and archetypes are left to rollback.
+- `SnapshotRing.restore` bumps the revision of each component whose cells
+  differed and marks the differing owners changed, so `queryRevision` and
+  `getChanged` see restored values. It stores no generations, so a slot reused
+  since the capture gets the old values; this is documented.
 
 ## 1.0.0-beta.5 — 2026-11-22
 
