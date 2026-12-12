@@ -35,6 +35,12 @@ export class ComponentInstance<
   /** Ownership-guarded changed marker for hot paths */
   readonly #markChanged: (entity: Entity) => boolean;
 
+  /** Sticky dirty-bit query. Throws when the world did not enable dirty slots. */
+  readonly #isDirty: (entity: Entity) => boolean;
+
+  /** Clears one dirty bit, or all of them when the entity is omitted. */
+  readonly #clearDirty: (entity?: Entity) => void;
+
   /** Revision provider */
   readonly #getRevision: () => number;
 
@@ -62,10 +68,11 @@ export class ComponentInstance<
    * entity fields are typed arrays holding raw values (0 / 1, label index, packed handle or -1); string / object fields
    * are JS arrays.
    *
-   * Direct access is an unguarded escape hatch: writes are not validated, ownership-checked or change-tracked, and
-   * writes to non-owner slots are never reported by `getChanged`. For components with `maxOwners`, a non-owner write
-   * may temporarily occupy one of the capped dense rows; those rows are reclaimed (and their data discarded) the next
-   * time an add needs them, so stray writes can never block an owner from being added.
+   * Direct access is an unguarded escape hatch: writes are not validated or ownership-checked, and they do not set
+   * the sticky dirty bit or `getChanged`. `collectDirty` sees an owner slot by comparing the cells with a shadow.
+   * A Proxy on these columns would see the store and allocate on every write. For components with `maxOwners`, a
+   * non-owner write may temporarily occupy one of the capped dense rows; those rows are reclaimed (and their data
+   * discarded) the next time an add needs them, so stray writes can never block an owner from being added.
    */
   readonly storage: TStorage extends null ? null : ComponentStorage<TStorage>;
 
@@ -77,10 +84,26 @@ export class ComponentInstance<
    * @param spec The ComponentInstance's specification
    */
   constructor(spec: ComponentInstanceSpec<TValue, TStorage>) {
-    const { has, id, markChanged, proxy, storage, type, getRevision, trackRestore, decode, writers, capacity } = spec;
+    const {
+      has,
+      id,
+      markChanged,
+      isDirty,
+      clearDirty,
+      proxy,
+      storage,
+      type,
+      getRevision,
+      trackRestore,
+      decode,
+      writers,
+      capacity,
+    } = spec;
     this.id = id;
     this.#has = has;
     this.#markChanged = markChanged;
+    this.#isDirty = isDirty;
+    this.#clearDirty = clearDirty;
     this.#getRevision = getRevision ?? (() => 0);
     this.#trackRestore = trackRestore ?? (() => {});
     this.#decode = decode;
@@ -110,7 +133,7 @@ export class ComponentInstance<
     return this.#has(entity);
   }
 
-  /** Mark an owning data component entity as changed. */
+  /** Mark an owning data component entity as changed. Also sets its dirty bit when dirty slots are enabled. */
   markChanged(entity: Entity): boolean {
     return this.#markChanged(entity);
   }
@@ -122,6 +145,23 @@ export class ComponentInstance<
    */
   [$_RAW_RESTORE_KEY](slot: number): void {
     this.#trackRestore(slot);
+  }
+
+  /**
+   * `true` when an owning entity's storage was written through the API since the last {@link clearDirty}.
+   * A direct `storage.partitions` store leaves this `false`. Inactive entities and non-owners are `false`.
+   * @throws {WorldStateError} When the world was constructed without `dirtySlots: true`
+   */
+  isDirty(entity: Entity): boolean {
+    return this.#isDirty(entity);
+  }
+
+  /**
+   * Clear one entity's dirty bit, or every dirty bit for this component when `entity` is omitted.
+   * @throws {WorldStateError} When the world was constructed without `dirtySlots: true`
+   */
+  clearDirty(entity?: Entity): void {
+    this.#clearDirty(entity);
   }
 
   /**

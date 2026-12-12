@@ -80,6 +80,8 @@ export type EcsWorldConfig<
     readonly slotPolicy?: SlotAllocationPolicy;
     /** Back numeric columns with one SharedArrayBuffer; forwarded to `WorldSpec.sharedStorage`. */
     readonly sharedStorage?: boolean;
+    /** Sticky per-slot dirty bits for API writes. See {@link WorldSpec.dirtySlots}. */
+    readonly dirtySlots?: boolean;
   }
   & (
     | {
@@ -206,6 +208,7 @@ export class EcsWorld<
       ...(config.reservedSlots !== undefined ? { reservedSlots: config.reservedSlots } : {}),
       ...(config.slotPolicy !== undefined ? { slotPolicy: config.slotPolicy } : {}),
       ...(config.sharedStorage !== undefined ? { sharedStorage: config.sharedStorage } : {}),
+      ...(config.dirtySlots !== undefined ? { dirtySlots: config.dirtySlots } : {}),
     });
     for (const name of keysOf(this.components)) {
       const key = String(name);

@@ -43,6 +43,7 @@ import { constructWorldAPIs } from "./world-api-facade.ts";
 import { noop } from "@/utils.ts";
 import {
   assertWorldState,
+  describeDirtySlotsError,
   describeSharedStorageError,
   describeSlotOptionsError,
   isValidWorldSpec,
@@ -332,6 +333,8 @@ export class World {
         "Invalid WorldSpec: sharedStorage requires SharedArrayBuffer (a cross-origin isolated page)",
       );
     }
+    const dirtyError = describeDirtySlotsError(spec);
+    if (dirtyError !== null) throw new SpecError(`Invalid WorldSpec: ${dirtyError}`);
     if (isValidWorldSpec(spec) === false) {
       throw new SpecError("Invalid WorldSpec");
     }
@@ -352,6 +355,7 @@ export class World {
       packSlot,
       (entity) => this.#entityManager.isActive(entity),
       spec.sharedStorage === true,
+      spec.dirtySlots === true,
     );
 
     this.#archetypeManager = new ArchetypeManager(capacity, components.length, packSlot);

@@ -411,6 +411,33 @@ archetypes, or string / object columns, and it allocates only when it is
 constructed. Cells are restored by slot without generations: an entity that
 reuses a slot after the capture receives the old occupant's values.
 
+`dirtySlots: true` adds a sticky bit that `refresh` does not empty. `set`,
+`setData`, the proxy and `markChanged` set `isDirty`; `clearDirty` empties one
+entity or the whole component, and `getDirty` lists them in ascending slot
+order. A direct `storage.partitions[key][slot] = value` does not set the bit.
+A Proxy on the column would see that store and allocates about half a byte per
+write, which misses the hot-path budget.
+
+Compare the cells with a shadow you allocate once. One typed array per numeric
+column, each the same length as the column, plus a reusable `out`:
+
+```ts
+const columns = instance.storage.partitions;
+const shadow = [new Float32Array(columns.x.length), new Float32Array(columns.y.length)];
+const out = new Uint32Array(16);
+const count = world.components.collectDirty(Position, shadow, out);
+// out[0 .. count) are packed handles, slot order. Then shadow[0].set(columns.x).
+```
+
+`collectDirty` allocates nothing and does not read the sticky bits, so it works
+with `dirtySlots` off. A flat row-major word block (`slot * words + ofs`) calls
+`collectDirtyCells(current, shadow, words, slotCount, out)`, which writes the
+differing slots. Copy the shadow after sending.
+
+Rollback sets the sticky bit when a restored dense cell differs from the value
+it replaced. `collectDirty` sees that restore because it reads the cells. The
+default is off and allocates nothing. The bits are not part of a save.
+
 ### :ghost: Entities
 
 Packed generational handles (slot + generation). Destroying an entity recycles

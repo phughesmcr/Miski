@@ -6,7 +6,8 @@ import {
 } from "@phughesmcr/partitionedbuffer";
 
 import { $_PARTITION_KEY } from "@/constants.ts";
-import type { Entity, PackSlot } from "@/entity/entity.ts";
+import { type Entity, entityIndex, type PackSlot } from "@/entity/entity.ts";
+import { WorldStateError } from "@/errors.ts";
 import { isFieldDescriptor } from "@/schema/field.ts";
 import type { DynamicComponent, DynamicComponentInstance } from "@/types/component.ts";
 import type { ComponentStorage, SchemaOrNull, TypedArray, TypedArrayConstructor } from "@/types/partitions.ts";
@@ -21,6 +22,9 @@ import {
   type SideField,
 } from "./field-codec.ts";
 import { SlotSet } from "./slot-set.ts";
+
+/** Thrown by dirty-slot reads when the world was constructed without `dirtySlots: true`. */
+export const DIRTY_SLOTS_DISABLED = "Dirty slots are not enabled. Pass dirtySlots: true to the world.";
 import { createColumnWriters, StorageProxy } from "./storage-proxy.ts";
 
 /** Sparse (capped) storage column; every column of one component shares a single slot -> row index. */
@@ -47,6 +51,11 @@ export type ComponentState = {
   ownerFlags: Uint8Array | null;
   /** The changed window: owner slots written since the last refresh. Always empty for tag components. */
   readonly changed: SlotSet;
+  /**
+   * Sticky dirty slots for API writes, or `null` when disabled or the component is a tag.
+   * Not cleared by refresh. Direct `partitions` stores do not add to it; compare those with `collectDirty`.
+   */
+  readonly dirty: SlotSet | null;
   /** `true` when columns are capped (sparse) and rows must be mapped before a slot is written. */
   readonly usesSparseStorage: boolean;
   /** Dense and sparse partition keys in stable registration order. */
@@ -182,6 +191,7 @@ export function createComponentState(
   capacity: number,
   buffer: PartitionedBuffer | SharedPartitionedBuffer,
   links: ComponentStateLinks,
+  trackDirty = false,
 ): ComponentState {
   const maxOwners = component.maxOwners ?? 0;
   const partition = getWorldPartition(component, capacity);
@@ -250,6 +260,9 @@ export function createComponentState(
     packSlot,
     capacity,
   });
+  // Reserved up front so the first API write does not allocate the member list.
+  const dirty = trackDirty && storage !== null ? new SlotSet(capacity, capacity) : null;
+  if (dirty !== null) dirty.reserve(capacity);
   const instance = new ComponentInstance({
     id,
     has: links.has,
@@ -262,6 +275,22 @@ export function createComponentState(
     getRevision: links.getRevision,
     trackRestore: links.trackRestore,
     decode,
+    isDirty: (entity: Entity) => {
+      if (!trackDirty) throw new WorldStateError(DIRTY_SLOTS_DISABLED);
+      if (dirty === null || !links.has(entity)) return false;
+      return dirty.has(entityIndex(entity));
+    },
+    clearDirty: (entity?: Entity) => {
+      if (!trackDirty) throw new WorldStateError(DIRTY_SLOTS_DISABLED);
+      if (dirty === null) return;
+      if (entity === undefined) {
+        dirty.clear();
+        return;
+      }
+      if (!links.has(entity)) return;
+      const slot = entityIndex(entity);
+      if (dirty.has(slot)) dirty.remove(slot);
+    },
   } as never) as DynamicComponentInstance;
   // Owner and changed lists hold at most the cap (or world capacity when uncapped).
   const listCapacity = maxOwners === 0 ? capacity : Math.min(maxOwners, capacity);
@@ -271,6 +300,7 @@ export function createComponentState(
     owners: new SlotSet(capacity, listCapacity),
     ownerFlags: null,
     changed: new SlotSet(capacity, listCapacity),
+    dirty,
     usesSparseStorage,
     storageKeys,
     storageColumns,

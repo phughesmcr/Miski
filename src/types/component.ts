@@ -158,6 +158,10 @@ export type ComponentInstanceSpec<
   has(entity: Entity): boolean;
   /** Ownership-guarded changed marker */
   markChanged(entity: Entity): boolean;
+  /** Sticky dirty bit for an API write, or a throw when dirty slots are off. */
+  isDirty(entity: Entity): boolean;
+  /** Drop one entity's dirty bit, or every dirty bit when `entity` is omitted. */
+  clearDirty(entity?: Entity): void;
   /** Optional revision provider */
   getRevision?: () => number;
   /** Optional raw-restore tracker: a slot from 0 marks an owner changed (non-owners ignored); -1 bumps the revision */
