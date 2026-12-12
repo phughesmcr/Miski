@@ -40,6 +40,14 @@
   words per slot, aliased as int and float, with stable vec3 views. It is not
   a Miski component and core does not import it. It does not parse QuakeC or
   implement a reuse delay.
+- `SnapshotRing` keeps a fixed number of in-place copies of the dense numeric
+  columns of a component subset. `capture` and `restore` allocate nothing
+  after construction. String and object columns, tags and capped columns are
+  rejected. Ownership and archetypes are left to rollback.
+- `SnapshotRing.restore` bumps the revision of each component whose cells
+  differed and marks the differing owners changed, so `queryRevision` and
+  `getChanged` see restored values. It stores no generations, so a slot reused
+  since the capture gets the old values; this is documented.
 
 ## 1.0.0-beta.5 — 2026-11-22
 
