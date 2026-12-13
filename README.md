@@ -211,7 +211,10 @@ row-major buffer (`slot * words + ofs`) with int and float views of the same
 bytes. Vec3s are three adjacent words. Creating an entity zeroes its slot's
 row; destroying one does not. The block is shared when the world is, unless
 `shared` says otherwise. `diffInto` compares a shadow, free slots included,
-and `SnapshotRing` captures `block.rows`. Core does not import it.
+and `SnapshotRing` captures `block.rows`. The block takes part in saving
+through its own pair: `block.save()` beside `saveWorld`, `block.load(bytes)`
+beside `loadWorld`. A load without it leaves the old words in place. Core does
+not import it.
 
 Await `init()` or `onReady()` before running systems. `onReady()` also waits
 for pending async init hooks of systems registered later. Lifecycle hooks may

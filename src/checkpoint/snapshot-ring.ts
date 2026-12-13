@@ -1,7 +1,8 @@
 import { $_RAW_RESTORE_KEY, $_RESTORE_HOST_KEY } from "@/constants.ts";
 import { ArgumentError, SpecError } from "@/errors.ts";
-import type { DynamicComponentInstance } from "@/types/component.ts";
+import type { DynamicComponentInstance, RestoreHost } from "@/types/component.ts";
 import type { TypedArray, TypedArrayConstructor } from "@/types/partitions.ts";
+import type { WorldEntityAPI } from "@/types/world-entity-api.ts";
 
 /** Unsigned views, so cells compare and copy bit for bit: NaN payloads and -0 survive. */
 type BitView = Uint8Array | Uint16Array | Uint32Array;
@@ -33,8 +34,11 @@ export type SlotBuffer = {
   readonly data: TypedArray;
   /** Elements per slot. A positive integer. */
   readonly stride: number;
-  /** The slots the rows belong to, normally `world.entities`. `highWater` bounds a restore. */
-  readonly entities: { readonly highWater: number };
+  /**
+   * The `world.entities` whose slots the rows belong to. Its `highWater` bounds a restore, and a restore from inside
+   * its reuse veto or a create listener throws.
+   */
+  readonly entities: WorldEntityAPI;
 };
 
 const NO_BUFFERS: readonly SlotBuffer[] = Object.freeze([]);
@@ -68,6 +72,11 @@ function ringColumn(source: TypedArray, depth: number, owner: number, stride: nu
   };
 }
 
+/** The restore host `world.entities` carries, or `undefined` for anything that is not a world's entity API. */
+function hostOf(entities: WorldEntityAPI | undefined): RestoreHost | undefined {
+  return (entities as { readonly [$_RESTORE_HOST_KEY]?: RestoreHost } | undefined)?.[$_RESTORE_HOST_KEY];
+}
+
 function checkSlotBuffer(buffer: SlotBuffer): void {
   const data = buffer?.data;
   if (
@@ -79,8 +88,8 @@ function checkSlotBuffer(buffer: SlotBuffer): void {
   if (!Number.isInteger(buffer.stride) || buffer.stride < 1) {
     throw new SpecError(`SnapshotRing buffer stride must be a positive integer, got ${String(buffer.stride)}`);
   }
-  if (typeof buffer.entities?.highWater !== "number") {
-    throw new SpecError("SnapshotRing buffer needs the entities whose slots its rows belong to");
+  if (hostOf(buffer.entities) === undefined) {
+    throw new SpecError("SnapshotRing buffer needs the world.entities whose slots its rows belong to");
   }
 }
 
@@ -111,8 +120,8 @@ function checkSlotBuffer(buffer: SlotBuffer): void {
 export class SnapshotRing {
   readonly #columns: readonly RingColumn[];
   readonly #instances: readonly DynamicComponentInstance[];
-  /** Where each owner's `highWater` comes from: every instance's world, then every buffer's entities. */
-  readonly #hosts: readonly { readonly highWater: number }[];
+  /** Each owner's world: every instance's, then every buffer's. */
+  readonly #hosts: readonly RestoreHost[];
   /** Each owner's `highWater` at each capture: `[capture * owners + owner]`. */
   readonly #bounds: Uint32Array;
   /** Per-instance "a restored cell differed" flags, reused by every {@link restore}. */
@@ -172,12 +181,12 @@ export class SnapshotRing {
       }
       slots.push(new Uint8Array((partitions[keys[0]!] as TypedArray).length));
     }
-    const hosts: { readonly highWater: number }[] = instances.map((instance) => instance[$_RESTORE_HOST_KEY]);
+    const hosts: RestoreHost[] = instances.map((instance) => instance[$_RESTORE_HOST_KEY]);
     for (let i = 0; i < buffers.length; i++) {
       const buffer = buffers[i]!;
       checkSlotBuffer(buffer);
       columns.push(ringColumn(buffer.data, depth, hosts.length, buffer.stride));
-      hosts.push(buffer.entities);
+      hosts.push(hostOf(buffer.entities)!);
     }
     this.#columns = columns;
     this.#instances = instances.slice();
@@ -218,18 +227,18 @@ export class SnapshotRing {
    * with the same bits are left untouched.
    * @param age - 1 is the most recent capture. Must be from 1 to {@link count}.
    * @throws {ArgumentError} If `age` is outside the stored captures
-   * @throws {WorldStateError} If called from inside a world's reuse veto
+   * @throws {WorldStateError} If called from inside a world's reuse veto or a create listener
    */
   restore(age = 1): void {
     const instances = this.#instances;
+    const hosts = this.#hosts;
     // Every world is checked before the first write.
-    for (let i = 0; i < instances.length; i++) instances[i]![$_RESTORE_HOST_KEY].assertNotInReuseVeto();
+    for (let i = 0; i < hosts.length; i++) hosts[i]!.assertNotInReuseVeto();
     if (!Number.isInteger(age) || age < 1 || age > this.#count) {
       throw new ArgumentError(`SnapshotRing restore age must be from 1 to ${String(this.#count)}, got ${String(age)}`);
     }
     const slot = (this.#next - age + this.#depth) % this.#depth;
     const columns = this.#columns;
-    const hosts = this.#hosts;
     const dirty = this.#dirty;
     dirty.fill(0);
     for (let i = 0; i < columns.length; i++) {
