@@ -103,20 +103,61 @@ export function captureComponentManagerSnapshot(
   return { states: snapStates };
 }
 
+/** Whether restoring row `index` of `snap` into `slot` would change a cell or a string / object value. */
+function restoreDiffers(state: ComponentState, snap: ComponentStateSnapshot, index: number, slot: number): boolean {
+  const columns = state.storageColumns;
+  const sparse = state.usesSparseStorage;
+  for (let c = 0; c < columns.length; c++) {
+    const column = columns[c]!;
+    const value = sparse ? (column as SparseColumn).getEntity(slot) : (column as TypedArray)[slot];
+    if (!Object.is(value, snap.rows[c]![index])) return true;
+  }
+  const sideColumns = state.sideColumns;
+  for (let c = 0; c < sideColumns.length; c++) {
+    if (!Object.is(sideColumns[c]![slot], snap.sideRows[c]![index])) return true;
+  }
+  return false;
+}
+
+/**
+ * Mark the captured owners this restore changes: the slot no longer owns the component, or a value differs.
+ * Must run before the current rows are retired or overwritten. A field with a `clone` hook always differs, because
+ * restore installs the captured copy.
+ */
+function markRestored(state: ComponentState, snap: ComponentStateSnapshot, markChanged: boolean): void {
+  const { changed, dirty, ownerFlags } = state;
+  const slots = snap.owners;
+  for (let j = 0; j < slots.length; j++) {
+    const slot = slots[j]!;
+    if (ownerFlags?.[slot] === 1 && !restoreDiffers(state, snap, j, slot)) continue;
+    if (markChanged && !changed.has(slot)) changed.add(slot);
+    if (dirty !== null && !dirty.has(slot)) dirty.add(slot);
+  }
+}
+
 /**
  * Restore ownership (in iteration order), owned values, and the prior changed window, issuing fresh revision tokens.
  * Existing tracking arrays are cleared and reused; only current and captured members are touched.
+ *
+ * Every restored change sets the sticky dirty bit, and slots that lose the component drop theirs.
+ * @param rollback - Also add the restored changes to the changed window. A world load leaves the window as saved.
  */
 export function restoreComponentManagerSnapshot(
   states: readonly ComponentState[],
   snapshot: ComponentManagerSnapshot,
   hooks: ComponentSnapshotRestoreHooks,
+  rollback: boolean,
 ): void {
   for (let i = 0; i < snapshot.states.length; i++) {
     const snap = snapshot.states[i]!;
     const state = states[i]!;
     const columns = state.storageColumns;
     const sparse = state.usesSparseStorage ? columns[0] as SparseColumn : undefined;
+
+    // The changed window is a sparse set: assigning rewrites only the captured members.
+    state.changed.assign(snap.changed);
+    // Tags hold no data and enter neither set.
+    if (state.instance.storage !== null && (rollback || state.dirty !== null)) markRestored(state, snap, rollback);
 
     // Retire current membership. Unmapping current owners' sparse rows (the index is shared by every column)
     // frees rows for the captured owners.
@@ -148,24 +189,14 @@ export function restoreComponentManagerSnapshot(
         for (let j = 0; j < ownerCount; j++) hooks.reserveSparseSlot(state, flags, ownerSlots[j]!);
       }
     }
-    // The changed window is a sparse set: assigning rewrites only the captured members.
-    state.changed.assign(snap.changed);
-
-    // Rollback writes cells without the column writers, so a sticky bit cleared after the
-    // speculative store would stay clear. Dense cells still hold the pre-restore value.
-    // Mark an owner only when a restored cell differs. SnapshotRing, on its own branch,
-    // marks changed slots when it restores; this is the rollback-scope path.
+    // `remove` deletes a slot's dirty bit, so undoing an add does too.
     const dirty = state.dirty;
-    if (dirty !== null && sparse === undefined) {
-      for (let j = 0; j < ownerCount; j++) {
-        const slot = ownerSlots[j]!;
-        if (dirty.has(slot)) continue;
-        for (let c = 0; c < columns.length; c++) {
-          if (!Object.is(columns[c]![slot], snap.rows[c]![j])) {
-            dirty.add(slot);
-            break;
-          }
-        }
+    if (dirty !== null) {
+      const flags = state.ownerFlags;
+      // Backwards: removal moves the last member into the freed position.
+      for (let j = dirty.count - 1; j >= 0; j--) {
+        const slot = dirty.list[j]!;
+        if (flags?.[slot] !== 1) dirty.remove(slot);
       }
     }
 

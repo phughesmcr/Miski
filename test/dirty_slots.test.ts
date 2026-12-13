@@ -5,6 +5,10 @@ import {
   collectDirtyCells,
   Component,
   entityIndex,
+  field,
+  loadWorld,
+  saveWorld,
+  SnapshotRing,
   SpecError,
   World,
   WorldRollbackScope,
@@ -165,4 +169,142 @@ Deno.test("collectDirtyCells reports a raw word store in slot order", () => {
     ArgumentError,
     "out length",
   );
+});
+
+const Ammo = new Component({ name: "dirtyAmmo", schema: { count: Int32Array }, maxOwners: 4 });
+const Label = new Component({ name: "dirtyLabel", schema: { text: field.string() } });
+const Marker = new Component({ name: "dirtyMarker" });
+
+async function rollbackWorld(): Promise<World> {
+  const world = new World({ capacity: 16, components: [Position, Ammo, Label, Marker], dirtySlots: true });
+  await world.init();
+  return world;
+}
+
+/** The sticky bit and the changed window must agree with `expected` for one component. */
+function assertMarked(world: World, component: string, expected: Entity[], message: string): void {
+  assertEquals(Array.from(world.components.getDirty(component)), expected, `${message}: dirty`);
+  assertEquals(Array.from(world.components.getChanged(component)), expected, `${message}: changed`);
+}
+
+Deno.test("rollback marks restored capped cells and string fields dirty and changed", async () => {
+  const world = await rollbackWorld();
+  const written = world.entities.createOrThrow();
+  const untouched = world.entities.createOrThrow();
+  for (const entity of [written, untouched]) {
+    world.components.add(Ammo, entity, { count: 100 });
+    world.components.add(Label, entity, { text: "a" });
+  }
+  world.refresh();
+  world.components.clearDirty(Ammo);
+  world.components.clearDirty(Label);
+
+  const scope = new WorldRollbackScope(world);
+  world.components.setData(Ammo, written, { count: 0 });
+  world.components.setData(Label, written, { text: "b" });
+  world.components.clearDirty(Ammo);
+  world.components.clearDirty(Label);
+  world.refresh();
+  scope.restore();
+
+  assertEquals(world.components.getDataOrThrow(Ammo, written).count, 100, "the capped value is back");
+  assertEquals(world.components.getDataOrThrow(Label, written).text, "a", "the string is back");
+  assertMarked(world, Ammo.name, [written], "capped");
+  assertMarked(world, Label.name, [written], "string");
+});
+
+Deno.test("rollback marks a component it gives back", async () => {
+  const world = await rollbackWorld();
+  const entity = world.entities.createOrThrow();
+  world.components.add(Ammo, entity);
+  world.components.add(Label, entity);
+  world.components.add(Marker, entity);
+  world.refresh();
+  world.components.clearDirty(Ammo);
+  world.components.clearDirty(Label);
+
+  const scope = new WorldRollbackScope(world);
+  world.entities.destroy(entity);
+  scope.restore();
+
+  assertMarked(world, Ammo.name, [entity], "capped");
+  assertMarked(world, Label.name, [entity], "string");
+  assertEquals(Array.from(world.components.getDirty(Marker)), [], "tags are never dirty");
+});
+
+Deno.test("rolling back an add leaves no dirty bit on the slot", async () => {
+  const world = await rollbackWorld();
+  const entity = world.entities.createOrThrow();
+  const scope = new WorldRollbackScope(world);
+  world.components.add(Position, entity, { x: 1, y: 1 });
+  world.components.add(Ammo, entity, { count: 1 });
+  scope.restore();
+
+  assertEquals(Array.from(world.components.getDirty(Position)), [], "no dense non-owner is listed");
+  assertEquals(Array.from(world.components.getDirty(Ammo)), [], "no capped non-owner is listed");
+});
+
+Deno.test("an unchanged rollback keeps the captured changed window and marks nothing", async () => {
+  const world = await rollbackWorld();
+  const first = world.entities.createOrThrow();
+  const second = world.entities.createOrThrow();
+  world.components.add(Ammo, first, { count: 1 });
+  world.components.add(Ammo, second, { count: 2 });
+  world.refresh();
+  world.components.clearDirty(Ammo);
+  world.components.setData(Ammo, second, { count: 3 });
+  world.components.clearDirty(Ammo);
+
+  new WorldRollbackScope(world).restore();
+
+  assertEquals(Array.from(world.components.getChanged(Ammo)), [second], "only the captured member");
+  assertEquals(Array.from(world.components.getDirty(Ammo)), [], "nothing was restored over");
+});
+
+Deno.test("loading a save marks differing cells dirty and leaves the saved changed window", async () => {
+  const world = await rollbackWorld();
+  const entity = world.entities.createOrThrow();
+  world.components.add(Ammo, entity, { count: 7 });
+  world.refresh();
+  const save = saveWorld(world);
+  world.components.setData(Ammo, entity, { count: 8 });
+  world.components.clearDirty(Ammo);
+
+  loadWorld(world, save);
+
+  assertEquals(Array.from(world.components.getDirty(Ammo)), [entity], "the loaded cell differs");
+  assertEquals(Array.from(world.components.getChanged(Ammo)), [], "the save had an empty window");
+});
+
+Deno.test("a snapshot ring restore marks the slots it rewrites dirty", async () => {
+  const world = await rollbackWorld();
+  const entity = world.entities.createOrThrow();
+  world.components.add(Position, entity, { x: 1, y: 1 });
+  const ring = new SnapshotRing([world.components.getInstanceOrThrow(Position)], 1);
+  ring.capture();
+  world.components.setData(Position, entity, { x: 2 });
+  world.components.clearDirty(Position);
+
+  ring.restore(1);
+
+  assert(world.components.isDirty(Position, entity), "the restored slot is sticky-dirty");
+});
+
+Deno.test("collectDirtyCells compares the bits of float views", () => {
+  const words = new ArrayBuffer(32);
+  const sent = new ArrayBuffer(32);
+  const out = new Uint32Array(4);
+  // -1 and -2 are both NaN as floats.
+  new Int32Array(words)[1] = -1;
+  new Int32Array(sent)[1] = -2;
+  for (const View of [Float32Array, Float64Array]) {
+    const current = new View(words);
+    const shadow = new View(sent);
+    const stride = current.length / 4;
+    assertEquals(collectDirtyCells(current, shadow, stride, 4, out), 1, `${View.name} sees the difference`);
+    assertEquals(out[0], 0, `${View.name} reports the slot`);
+    new Int32Array(words).set(new Int32Array(sent));
+    assertEquals(collectDirtyCells(current, shadow, stride, 4, out), 0, `${View.name} matches equal bits`);
+    new Int32Array(words)[1] = -1;
+  }
 });

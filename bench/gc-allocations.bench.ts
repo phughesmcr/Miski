@@ -455,6 +455,9 @@ const dirtyCompareOut = new Uint32Array(4);
 const flatCurrent = new Int32Array(32);
 const flatShadow = new Int32Array(32);
 const flatOut = new Uint32Array(8);
+const floatCurrent = new Float32Array(32);
+const floatShadow = new Float32Array(32);
+const floatCurrentBits = new Int32Array(floatCurrent.buffer);
 let dirtyValue = 0;
 const healthOwnerEntity = mixed.entities[129]!;
 const transitionEntity = mustCreateEntity(lifecycle.world);
@@ -935,6 +938,10 @@ const scenarios: Scenario[] = [
   budgeted("collectDirtyCells flat word compare", 250_000, () => {
     flatCurrent[0] = dirtyValue;
     numericSink ^= collectDirtyCells(flatCurrent, flatShadow, 4, 8, flatOut);
+  }),
+  budgeted("collectDirtyCells float bit compare", 250_000, () => {
+    floatCurrentBits[0] = dirtyValue;
+    numericSink ^= collectDirtyCells(floatCurrent, floatShadow, 4, 8, flatOut);
   }),
   budgeted("setData with reused data object", 250_000, () => {
     positionData.x = numericSink++;
