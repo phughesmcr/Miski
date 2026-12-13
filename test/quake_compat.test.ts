@@ -138,6 +138,8 @@ Deno.test({
   ignore: !SharedPartitionedBuffer.isSupported(),
   fn: async () => {
     const world = makeWorld(true);
+    const early = createWordBlock(world, { words: 4 });
+    assert(early.shared, "the setting is followed before init too");
     await world.init();
     const block = createWordBlock(world, { words: 4 });
     assert(block.shared, "the block records the opt-in");

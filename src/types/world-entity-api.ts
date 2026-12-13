@@ -57,7 +57,7 @@ export type WorldEntityAPI = {
    * Call `listener` with the slot of every new entity, before any component is added to it: the place to initialize
    * per-slot data kept outside components. It covers every way of creating one, but not rollback or world load, which
    * restore entities. The listener must not create or destroy entities or change components; one that throws frees the
-   * slot, and the create throws. Calling it allocates nothing.
+   * slot, and the create throws. Running listeners allocates nothing; adding or removing one does.
    * @returns A function that removes this registration
    */
   onCreate(listener: (slot: number) => void): () => void;

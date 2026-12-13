@@ -16,8 +16,8 @@
   Cells are compared bit for bit: two NaN payloads differ, as `-0` and `0` do.
   It now covers only the slots below `entities.highWater`, taking the higher of
   its value at capture and at restore. A raw write to a slot that no entity
-  held at either time is no longer reverted. Inside the reuse veto or a create
-  listener it throws `WorldStateError`.
+  held at either time is no longer reverted. A ring that tracks components
+  throws `WorldStateError` inside the reuse veto or a create listener.
 - `SnapshotRing` takes an optional third argument, `buffers`: caller-owned
   `SlotBuffer`s (`{ data, stride, entities }`, slot `s` holding
   `[s * stride, (s + 1) * stride)`) copied and restored beside the components,

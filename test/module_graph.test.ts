@@ -56,6 +56,13 @@ Deno.test("core does not import quake-compat", async () => {
     // Importing the package by name could load a second, published `World` class beside the local one.
     if (specifier.startsWith("@phughesmcr/miski")) violations.push(`quake-compat imports ${specifier}`);
   }
+  // Quake-compat is built on public features: everything it imports by path is something mod.ts exports.
+  const core = await Deno.readTextFile("mod.ts");
+  for (const specifier of imports) {
+    if (specifier.startsWith("@/") && !core.includes(`from "${specifier}"`)) {
+      violations.push(`quake-compat imports ${specifier}, which mod.ts does not export from`);
+    }
+  }
   const config = JSON.parse(await Deno.readTextFile("deno.json")) as { exports: Record<string, string> };
   if (config.exports["./quake-compat"] !== "./src/quake-compat/mod.ts") {
     violations.push("deno.json does not export ./quake-compat");
