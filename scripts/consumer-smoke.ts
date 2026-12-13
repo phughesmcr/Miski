@@ -67,10 +67,15 @@ try {
   const successMarker = `MISKI_CONSUMER_SMOKE_OK ${config.version}`;
   const sourceRoot = join(temporary, "source");
   await Deno.mkdir(sourceRoot);
-  const graph: { modules: Module[] } = JSON.parse(await run(Deno.execPath(), ["info", "--json", "--frozen", "mod.ts"]));
+  // Every export is an entry point: a file only a subpath reaches must be packed too.
+  const modules = new Map<string, Module>();
+  for (const entry of Object.values<string>(config.exports)) {
+    const graph: { modules: Module[] } = JSON.parse(await run(Deno.execPath(), ["info", "--json", "--frozen", entry]));
+    for (const module of graph.modules) modules.set(module.specifier, module);
+  }
 
   // ponytail: Deno 2.9 pack leaves import-map aliases unresolved; remove this temp rewrite once pack preserves them.
-  for (const module of graph.modules) {
+  for (const module of modules.values()) {
     if (!module.specifier.startsWith("file:") || !module.local) continue;
     let source = await Deno.readTextFile(module.local);
     for (const dependency of module.dependencies ?? []) {
@@ -96,8 +101,14 @@ try {
 
   const fixture = await Deno.readTextFile(join(root, "test/consumer-fixture.mjs"));
   const runner = `import * as miski from ${JSON.stringify(config.name)};
+import { createWordBlock } from ${JSON.stringify(`${config.name}/quake-compat`)};
 import { runConsumerSmoke } from "./consumer-fixture.mjs";
 await runConsumerSmoke(miski, ${JSON.stringify(config.version)});
+// Throws if the subpath resolved a different World class from the main entry point.
+const world = new miski.World({ capacity: 16, components: [new miski.Component({ name: "smokeWord" })] });
+await world.init();
+createWordBlock(world, { words: 4 });
+await world.destroy();
 console.log(${JSON.stringify(successMarker)});
 `;
   const types = `import { createEcsWorld, type Entity, entityIndex } from ${JSON.stringify(config.name)};

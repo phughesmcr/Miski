@@ -10,6 +10,7 @@ import {
   Prefab,
   Query,
   saveWorld,
+  SnapshotRing,
   World,
   WorldRollbackScope,
   worldSaveFromDocument,
@@ -1190,6 +1191,50 @@ Deno.bench({
   fn: () => {
     const scope = new WorldRollbackScope(fieldWorld);
     scope.restore();
+  },
+});
+
+const restoreTransform = new Component({
+  name: "benchRestoreTransform",
+  schema: { x: Float32Array, y: Float32Array, z: Float32Array },
+});
+const restoreState = new Component({
+  name: "benchRestoreState",
+  schema: { health: Int32Array, frame: Uint8Array, model: Uint16Array },
+});
+const restoreWorld = new World({ capacity: 8_192, components: [restoreTransform, restoreState] });
+await restoreWorld.init();
+const restoreTransformInstance = restoreWorld.components.getInstanceOrThrow(restoreTransform);
+const restoreStateInstance = restoreWorld.components.getInstanceOrThrow(restoreState);
+for (let i = 0; i < 8_192; i++) {
+  const entity = restoreWorld.entities.createOrThrow();
+  restoreWorld.components.add(restoreTransform, entity, { x: 1, y: 2, z: 3 });
+  restoreWorld.components.add(restoreState, entity, { health: 4, frame: 5, model: 6 });
+}
+const unchangedRing = new SnapshotRing([restoreTransformInstance, restoreStateInstance], 1);
+// Two captures that differ in every cell: restoring them in turn rewrites the whole set each time.
+const changedRing = new SnapshotRing([restoreTransformInstance, restoreStateInstance], 2);
+changedRing.capture();
+for (const column of Object.values(restoreTransformInstance.storage!.partitions)) column.fill(-7);
+for (const column of Object.values(restoreStateInstance.storage!.partitions)) column.fill(9);
+changedRing.capture();
+let restoreAge = 2;
+unchangedRing.capture();
+
+Deno.bench({
+  name: "ring restore - 8192 slots, 6 columns, nothing changed",
+  group: "snapshot restore",
+  fn: () => {
+    unchangedRing.restore();
+  },
+});
+
+Deno.bench({
+  name: "ring restore - 8192 slots, 6 columns, every cell changed",
+  group: "snapshot restore",
+  fn: () => {
+    changedRing.restore(restoreAge);
+    restoreAge = 3 - restoreAge;
   },
 });
 

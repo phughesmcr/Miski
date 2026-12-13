@@ -206,7 +206,12 @@ your call. `sharedStorage: true` keeps numeric columns in one
 not shared, and `PartitionedBuffer` cannot be one because it extends
 `ArrayBuffer`. Only column values are shared: which slots are live, their
 generations and a capped component's slot-to-row map stay on the creating
-thread.
+thread. `@phughesmcr/miski/quake-compat` exports `createWordBlock`: one flat
+row-major buffer (`slot * words + ofs`) with int and float views of the same
+bytes. Vec3s are three adjacent words. Creating an entity zeroes its slot's
+row; destroying one does not. The block is shared when the world is, unless
+`shared` says otherwise. `diffInto` compares a shadow, free slots included,
+and `SnapshotRing` captures `block.rows`. Core does not import it.
 
 Await `init()` or `onReady()` before running systems. `onReady()` also waits
 for pending async init hooks of systems registered later. Lifecycle hooks may
@@ -405,10 +410,17 @@ copied whole, at world capacity, so a ring holds `depth * capacity` cells per
 column. `capture()` stores the current cells; `restore(1)` puts the latest
 capture back, and a higher age walks the ring. Restore bumps the revision of
 each component whose cells differed and marks the differing owners changed,
-so `queryRevision` and `getChanged` see it. It does not restore ownership,
+so `queryRevision` and `getChanged` see it. Cells are compared bit for bit,
+and only slots below the world's `highWater` (the higher of its value at
+capture and at restore) are covered. It does not restore ownership,
 archetypes, or string / object columns, and it allocates only when it is
 constructed. Cells are restored by slot without generations: an entity that
 reuses a slot after the capture receives the old occupant's values.
+
+Per-entity data that is not a component goes in as the third argument, a list
+of `SlotBuffer`s: `{ data, stride, entities: world.entities }`, where slot `s`
+holds `data[s * stride]` up to `data[(s + 1) * stride]`. The ring copies and
+restores it with the same `highWater` bound and marks nothing.
 
 `dirtySlots: true` adds a sticky bit that `refresh` does not empty. `set`,
 `setData`, the proxy and `markChanged` set `isDirty`; `clearDirty` empties one
@@ -431,7 +443,9 @@ const count = world.components.collectDirty(Position, shadow, out);
 `collectDirty` allocates nothing and does not read the sticky bits, so it works
 with `dirtySlots` off. A flat row-major word block (`slot * words + ofs`) calls
 `collectDirtyCells(current, shadow, words, slotCount, out)`, which writes the
-differing slots. Copy the shadow after sending.
+differing slots. `createWordBlock(...).diffInto(shadow, out)` does that for
+`[0, world.entities.highWater)`. Copy the shadow after sending. Pass
+`block.rows` to `SnapshotRing` to capture the block.
 
 Rollback and `loadWorld` set the sticky bit of every owner they give back or
 whose values they rewrite, including capped components and string / object
@@ -459,10 +473,17 @@ predicate returns true (a caller-owned clock can express a reuse delay).
 `createAt` ignores the veto. The predicate is not saved or rolled back. It runs
 inside allocation and may be asked about a slot more than once, so keep it pure;
 changing the world from inside it (create, destroy, add or remove a component,
-instantiate, roll back, load) throws a `WorldStateError`. `create(bundle)` and
+instantiate, roll back, load, restore a `SnapshotRing`) throws a
+`WorldStateError`. `create(bundle)` and
 prefab spawns take a slot directly, so a reserved band or a veto costs them no
 scan; `getAvailableCount()` is O(1) without a veto and asks a veto about every
 free slot.
+
+`onCreate(slot => ...)` runs for every new entity, by any route, before
+components are added: the place to initialize per-slot data kept outside
+components. It returns a function that removes the listener. Rollback and
+`loadWorld` restore entities and do not call it. A listener follows the veto's
+rule (it must not change the world), and one that throws frees the slot.
 
 ```ts
 const e = world.entities.createOrThrow();          // throws CapacityError when full

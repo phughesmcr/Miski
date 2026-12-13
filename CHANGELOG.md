@@ -10,6 +10,24 @@
   differed and marks the differing owners changed, so `queryRevision` and
   `getChanged` see restored values. It stores no generations, so a slot reused
   since the capture gets the old values; this is documented.
+- `SnapshotRing.restore` compares a 32-bit word at a time and marks each
+  component once, so restoring 6 columns at 8192 slots takes about 30 µs when
+  nothing changed (was 90 µs) and 165 µs when every cell did (was 420 µs).
+  Cells are compared bit for bit: two NaN payloads differ, as `-0` and `0` do.
+  It now covers only the slots below `entities.highWater`, taking the higher of
+  its value at capture and at restore. A raw write to a slot that no entity
+  held at either time is no longer reverted. A ring that tracks components
+  throws `WorldStateError` inside the reuse veto or a create listener.
+- `SnapshotRing` takes an optional third argument, `buffers`: caller-owned
+  `SlotBuffer`s (`{ data, stride, entities }`, slot `s` holding
+  `[s * stride, (s + 1) * stride)`) copied and restored beside the components,
+  with the same `highWater` bound. They mark nothing. A ring may hold buffers
+  alone. Use it for per-entity data that is not a component.
+- `world.entities.onCreate(slot => ...)` runs for every newly created entity,
+  by any route, before components are added, and returns a function that
+  removes the listener. Rollback and `loadWorld` restore entities, so they do
+  not call it. A listener must not change the world, and one that throws frees
+  the slot. Creating entities stays allocation-free.
 
 - `WorldSpec.sharedStorage: true` stores numeric columns in a `SharedArrayBuffer`
   via `SharedPartitionedBuffer`. The `world.sharedMemory` getter returns that
@@ -68,6 +86,18 @@
 - **Behaviour change:** a rollback adds every owner it gives back or rewrites to
   the changed window, on top of the window captured with the scope. Before,
   `getChanged` held only the captured window.
+- `@phughesmcr/miski/quake-compat` exports `createWordBlock(world, { words,
+  vec3Fields, shared })`: one flat row-major buffer, `slot * words + ofs`, with
+  `Int32Array` and `Float32Array` views of the same bytes. A vec3 is three
+  adjacent words. No view is allocated per slot. A row is zeroed when an entity
+  is created in its slot, and left alone on destroy; `clearSlot` zeros one by
+  hand and `detach` stops the zeroing. `diffInto(shadow, out)` is
+  `collectDirtyCells` over `[0, highWater)`, free slots included. The block is
+  a `SharedArrayBuffer` from `SharedPartitionedBuffer` (its own buffer, not
+  `world.sharedMemory`) when the world has `sharedStorage`, or as `shared` says,
+  and throws `SpecError` when `SharedArrayBuffer` is missing. Pass `block.rows`
+  to `SnapshotRing` to capture it. Core does not import this module. A reuse
+  delay is `entities.setReuseVeto`.
 
 ## 1.0.0-beta.5 — 2026-11-22
 

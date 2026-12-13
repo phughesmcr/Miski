@@ -40,6 +40,9 @@ export class EntityManager {
 
   readonly #capacity: number;
 
+  /** Create listeners, or `null` when there are none. Replaced, never edited, so a running dispatch keeps its list. */
+  #createListeners: readonly ((slot: number) => void)[] | null = null;
+
   /** The caller's reuse veto, or `null`. The allocator calls {@link #guardedVeto}, which wraps it. */
   #veto: ((slot: number) => boolean) | null = null;
 
@@ -150,6 +153,29 @@ export class EntityManager {
   }
 
   /**
+   * Call `listener` with the slot of every entity {@link create} or {@link createAt} issues, before anything is added
+   * to it: the place to initialize per-slot data kept outside components. Rollback and world load revive slots
+   * without calling it, since they restore entities rather than create them. A listener must not change the world (the
+   * reuse veto's rule). One that throws releases the slot again, and the create throws.
+   * @returns A function that removes this registration
+   * @throws {ArgumentError} - If `listener` is not a function
+   * @throws {WorldStateError} - If called from inside the reuse veto or a create listener
+   */
+  onCreate(listener: (slot: number) => void): () => void {
+    if (this.#vetoDepth !== 0) throw this.#reentrantVetoError();
+    if (typeof listener !== "function") throw new ArgumentError("A create listener must be a function.");
+    this.#createListeners = [...(this.#createListeners ?? []), listener];
+    let registered = true;
+    return () => {
+      const listeners = this.#createListeners;
+      if (!registered || listeners === null) return;
+      registered = false;
+      const index = listeners.indexOf(listener);
+      this.#createListeners = listeners.length === 1 ? null : listeners.toSpliced(index, 1);
+    };
+  }
+
+  /**
    * Throw when called from inside the reuse veto. Every world mutation entry point calls this first, so a veto that
    * tries to change the world fails before anything is staged.
    * @throws {WorldStateError} - While the reuse veto is running
@@ -160,8 +186,8 @@ export class EntityManager {
 
   #reentrantVetoError(): Error {
     return new WorldStateError(
-      "The reuse veto must not change the world: it runs inside entity allocation, so it cannot create, destroy or " +
-        "restore entities, add or remove components, or replace the veto.",
+      "A create listener or the reuse veto must not change the world: it runs inside entity allocation, so it cannot " +
+        "create, destroy or restore entities, add or remove components, or replace the veto.",
     );
   }
 
@@ -187,7 +213,22 @@ export class EntityManager {
     const generation = this.#nextGeneration[slot]!;
     this.#generation[slot] = generation;
     this.#nextGeneration[slot] = (generation + 1) >>> 0;
+    if (this.#createListeners !== null) this.#notifyCreate(slot, this.#createListeners);
     return packEntity(slot, generation);
+  }
+
+  /** Run the create listeners under the veto's guard. A throw leaves the slot free. */
+  #notifyCreate(slot: number, listeners: readonly ((slot: number) => void)[]): void {
+    this.#vetoDepth++;
+    try {
+      for (let i = 0; i < listeners.length; i++) listeners[i]!(slot);
+    } catch (error) {
+      this.#slots.release(slot);
+      this.#generation[slot] = this.#nextGeneration[slot]!;
+      throw error;
+    } finally {
+      this.#vetoDepth--;
+    }
   }
 
   /**

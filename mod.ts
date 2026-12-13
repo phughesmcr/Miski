@@ -420,6 +420,7 @@ export { World } from "@/world/world.ts";
 export type { BufferLayout } from "@phughesmcr/partitionedbuffer";
 export { WorldRollbackScope } from "@/rollback/rollback.ts";
 export { SnapshotRing } from "@/checkpoint/snapshot-ring.ts";
+export type { SlotBuffer } from "@/checkpoint/snapshot-ring.ts";
 export {
   asEntity,
   asSlotIndex,
