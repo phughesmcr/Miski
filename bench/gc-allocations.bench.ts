@@ -460,6 +460,18 @@ const floatCurrent = new Float32Array(32);
 const floatShadow = new Float32Array(32);
 const floatCurrentBits = new Int32Array(floatCurrent.buffer);
 let dirtyValue = 0;
+const flipWorld = new World({ capacity: 1_024, components: [ringColumn] });
+await flipWorld.init();
+for (let i = 0; i < 1_024; i++) flipWorld.components.add(ringColumn, flipWorld.entities.createOrThrow(), {});
+const flipStorage = flipWorld.components.getInstanceOrThrow(ringColumn).storage;
+if (flipStorage === null) throw new Error("GC benchmark expected ring column storage");
+// Two captures that differ in every cell: restoring them in turn rewrites every column each time.
+const flipRing = new SnapshotRing([flipWorld.components.getInstanceOrThrow(ringColumn)], 2);
+flipRing.capture();
+flipStorage.partitions.x.fill(1);
+flipStorage.partitions.y.fill(2);
+flipRing.capture();
+let flipAge = 2;
 const healthOwnerEntity = mixed.entities[129]!;
 const transitionEntity = mustCreateEntity(lifecycle.world);
 const enteredExitedEntity = mustCreateEntity(transitionTracking.world);
@@ -798,8 +810,13 @@ const wordBlock = createWordBlock(wordWorld, { words: 8, vec3Fields: [1] });
 const wordShadow = new Int32Array(wordBlock.ints.length);
 const wordOut = new Uint32Array(wordWorld.entities.capacity);
 const wordRingBuffer = wordBlock.ints;
-const wordRing = new SnapshotRing([], 2, [wordRingBuffer]);
+const wordRing = new SnapshotRing([], 2, [wordBlock.rows]);
 wordRing.capture();
+const listenerWorld = new World({ capacity: 32, components: [wordMarker] });
+await listenerWorld.init();
+listenerWorld.entities.onCreate((slot) => {
+  numericSink ^= slot;
+});
 let wordTick = 0;
 
 const scenarios: Scenario[] = [
@@ -827,9 +844,17 @@ const scenarios: Scenario[] = [
     warmupIterations: 2_000,
     maxSteadyStateBeforeGcBytesPerIter: WORLD_CONSTRUCTOR_BUDGET_BYTES_PER_ITER,
     fn: () => {
-      objectSink = createWordBlock(wordWorld, { words: 8, vec3Fields: [1] });
+      const block = createWordBlock(wordWorld, { words: 8, vec3Fields: [1] });
+      // Each block registers a create listener; drop it so the list does not grow.
+      block.detach();
+      objectSink = block;
     },
   },
+  budgeted("entity create/destroy with a create listener", 250_000, () => {
+    const entity = mustCreateEntity(listenerWorld);
+    listenerWorld.entities.destroy(entity);
+    entitySink ^= entity;
+  }),
   budgeted("word block snapshot ring", 50_000, () => {
     wordRingBuffer[0] = wordTick;
     wordRing.capture();
@@ -942,6 +967,10 @@ const scenarios: Scenario[] = [
     ringX[ringSlot] = ringTick++;
     ring.capture();
     ring.restore(1);
+  }),
+  budgeted("snapshot ring restore - every cell changed", 20_000, () => {
+    flipRing.restore(flipAge);
+    flipAge = 3 - flipAge;
   }),
   budgeted("direct typed-array component writes", 250_000, () => {
     positionStorage.partitions.x[mutationSlot] = (positionStorage.partitions.x[mutationSlot] ?? 0) + 1;

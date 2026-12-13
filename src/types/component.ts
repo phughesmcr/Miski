@@ -148,6 +148,14 @@ export interface ComponentPrivateMethods<TStorage> {
   readonly [$_PARTITION_KEY]: Partition<TStorage>;
 }
 
+/** What engine code that writes columns directly (`SnapshotRing`) needs from the owning world. @internal */
+export type RestoreHost = {
+  /** One past the highest slot issued since the last world restore. */
+  readonly highWater: number;
+  /** @throws {WorldStateError} - While the reuse veto is running */
+  assertNotInReuseVeto(): void;
+};
+
 /** The specification for a ComponentInstance */
 export type ComponentInstanceSpec<
   TValue extends SchemaOrNull,
@@ -163,8 +171,10 @@ export type ComponentInstanceSpec<
   dirty?: SlotSet | null;
   /** Optional revision provider */
   getRevision?: () => number;
-  /** Optional raw-restore tracker: a slot from 0 marks an owner changed (non-owners ignored); -1 bumps the revision */
-  trackRestore?: (slot: number) => void;
+  /** Optional owning-world view for raw restores */
+  restoreHost?: RestoreHost;
+  /** Optional raw-restore tracker: marks the flagged owner slots changed, clears the flags and bumps the revision */
+  trackRestore?: (slots: Uint8Array) => void;
   /** Decode one raw cell for guarded reads; omitted when every column is numeric */
   decode?: (key: string, raw: unknown) => unknown;
   /** Shared per-column writers used by `set` and the proxy; `null` for tag components */

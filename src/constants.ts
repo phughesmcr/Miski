@@ -60,9 +60,16 @@ export const $_SYSTEM_DESTROY_KEY: unique symbol = Symbol(`$_SYSTEM_DESTROY_KEY_
 /**
  * @internal
  * The symbol of a component instance's raw-restore tracker: engine code that writes columns directly (`SnapshotRing`)
- * calls it to bump the instance's revision and mark owner slots changed.
+ * calls it to mark owner slots changed and bump the instance's revision once.
  */
 export const $_RAW_RESTORE_KEY: unique symbol = Symbol(`$_RAW_RESTORE_KEY_${randomString()}`);
+
+/**
+ * @internal
+ * The symbol of a component instance's {@link RestoreHost}: what engine code that writes columns directly needs from
+ * the owning world.
+ */
+export const $_RESTORE_HOST_KEY: unique symbol = Symbol(`$_RESTORE_HOST_KEY_${randomString()}`);
 
 /**
  * @internal

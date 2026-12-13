@@ -53,9 +53,8 @@ Deno.test("core does not import quake-compat", async () => {
   const compat = await Deno.readTextFile("src/quake-compat/mod.ts");
   const imports = [...compat.matchAll(/from ["']([^"']+)["']/g)].map((match) => match[1]!);
   for (const specifier of imports) {
-    if (specifier.startsWith("@/") || specifier.startsWith("../") || specifier.includes("/src/")) {
-      violations.push(`quake-compat imports ${specifier}`);
-    }
+    // Importing the package by name could load a second, published `World` class beside the local one.
+    if (specifier.startsWith("@phughesmcr/miski")) violations.push(`quake-compat imports ${specifier}`);
   }
   const config = JSON.parse(await Deno.readTextFile("deno.json")) as { exports: Record<string, string> };
   if (config.exports["./quake-compat"] !== "./src/quake-compat/mod.ts") {

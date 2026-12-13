@@ -247,6 +247,7 @@ function constructEntityAPI(host: WorldApiHost): WorldEntityAPI {
       host.assertInitialized();
       return host.mutations.createEntityAt(slot, bundle);
     },
+    onCreate: (listener: (slot: number) => void) => host.entityManager.onCreate(listener),
     setReuseVeto: (veto: ((slot: number) => boolean) | null) => {
       host.assertInitialized();
       host.entityManager.setReuseVeto(veto);

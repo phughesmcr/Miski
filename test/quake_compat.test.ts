@@ -1,7 +1,16 @@
 /// <reference lib="deno.ns" />
 
 import { SharedPartitionedBuffer } from "@phughesmcr/partitionedbuffer";
-import { ArgumentError, asSlotIndex, Component, entityIndex, SnapshotRing, SpecError, World } from "../mod.ts";
+import {
+  ArgumentError,
+  asSlotIndex,
+  Component,
+  entityIndex,
+  SnapshotRing,
+  SpecError,
+  World,
+  WorldRollbackScope,
+} from "../mod.ts";
 import { createWordBlock } from "../src/quake-compat/mod.ts";
 import { assert, assertEquals, assertThrows } from "./helpers.ts";
 
@@ -93,7 +102,7 @@ Deno.test("a snapshot ring restores the word block and diffInto sees it", async 
   const block = createWordBlock(world, { words: 4 });
   const slot = entityIndex(world.entities.createOrThrow());
   const at = block.index(slot, 2);
-  const ring = new SnapshotRing([], 2, [block.ints]);
+  const ring = new SnapshotRing([], 2, [block.rows]);
   block.ints[at] = 1;
   ring.capture();
   block.ints[at] = 2;
@@ -130,15 +139,20 @@ Deno.test({
   fn: async () => {
     const world = makeWorld(true);
     await world.init();
-    const block = createWordBlock(world, { words: 4, shared: true });
+    const block = createWordBlock(world, { words: 4 });
     assert(block.shared, "the block records the opt-in");
     assert(block.ints.buffer instanceof SharedArrayBuffer, "the words live in a SharedArrayBuffer");
     assertEquals(block.ints.length, block.capacity * block.words, "the shared view covers exactly the rows");
     const memory = world.sharedMemory;
     assert(memory !== null, "the world has its own shared columns");
     assert(block.ints.buffer !== memory.buffer, "the block is not the world's column buffer");
-    const plain = createWordBlock(world, { words: 4 });
-    assert(!(plain.ints.buffer instanceof SharedArrayBuffer), "omitting shared keeps a normal buffer");
+    const plain = createWordBlock(world, { words: 4, shared: false });
+    assert(!(plain.ints.buffer instanceof SharedArrayBuffer), "an explicit false wins over the world's setting");
+
+    const unshared = makeWorld();
+    await unshared.init();
+    const opted = createWordBlock(unshared, { words: 4, shared: true });
+    assert(opted.ints.buffer instanceof SharedArrayBuffer, "an explicit true wins too");
   },
 });
 
@@ -152,4 +166,59 @@ Deno.test({
       "SharedArrayBuffer",
     );
   },
+});
+
+Deno.test("creating an entity zeroes its row, and destroying one leaves it", async () => {
+  const world = makeWorld();
+  await world.init();
+  const block = createWordBlock(world, { words: 4 });
+  const at = block.index(2, 3);
+  const reuse: [string, () => void][] = [
+    ["createAt", () => world.entities.createAt(asSlotIndex(2))],
+    ["createAt with a bundle", () => world.entities.createAt(asSlotIndex(2), [[Marker]])],
+  ];
+  let entity = world.entities.createAt(asSlotIndex(2));
+  for (const [how, create] of reuse) {
+    block.ints[at] = 1234;
+    block.ints[block.index(3, 0)] = 5;
+    world.entities.destroy(entity);
+    assertEquals(block.ints[at], 1234, "destroy leaves the row for the engine");
+    create();
+    assertEquals(block.ints[at], 0, `${how} zeroes the row`);
+    assertEquals(block.ints[block.index(3, 0)], 5, "the next row is left alone");
+    entity = Array.from(world.entities.getActive(asSlotIndex(2), asSlotIndex(3)))[0]!;
+  }
+
+  // `create` reusing a freed slot, once every other slot is taken.
+  while (world.entities.create() !== undefined);
+  block.ints[at] = 1234;
+  world.entities.destroy(entity);
+  world.entities.createOrThrow();
+  assertEquals(block.ints[at], 0, "create zeroes a reused slot");
+});
+
+Deno.test("a detached word block keeps its rows when slots are reused", async () => {
+  const world = makeWorld();
+  await world.init();
+  const block = createWordBlock(world, { words: 4 });
+  const other = createWordBlock(world, { words: 4 });
+  block.detach();
+  block.detach();
+  block.ints[block.index(2, 0)] = 7;
+  other.ints[other.index(2, 0)] = 7;
+  world.entities.createAt(asSlotIndex(2));
+  assertEquals(block.ints[block.index(2, 0)], 7, "the detached block is left alone");
+  assertEquals(other.ints[other.index(2, 0)], 0, "the other block still zeroes its row");
+});
+
+Deno.test("rollback does not zero the rows of the entities it gives back", async () => {
+  const world = makeWorld();
+  await world.init();
+  const block = createWordBlock(world, { words: 4 });
+  const entity = world.entities.createAt(asSlotIndex(2));
+  block.ints[block.index(2, 0)] = 7;
+  const scope = new WorldRollbackScope(world);
+  world.entities.destroy(entity);
+  scope.restore();
+  assertEquals(block.ints[block.index(2, 0)], 7, "restore is not a create");
 });

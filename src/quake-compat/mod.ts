@@ -6,27 +6,20 @@
  * This is not a Miski component. Core does not import this module. It does not parse QuakeC or speak the
  * Quake protocol.
  *
- * A reuse delay is `entities.setReuseVeto`. This module has no clock. The entity API has no create or
- * destroy listener, so call {@link WordBlock.clearSlot} when a slot is created and when it is destroyed.
+ * A slot's row is zeroed when an entity is created in it, through `world.entities.onCreate`. Destroying an
+ * entity leaves its row alone, so the engine decides which fields a freed edict keeps. A reuse delay is
+ * `entities.setReuseVeto`. This module has no clock.
  *
- * Pass {@link WordBlock.ints} to `SnapshotRing` to capture the block. The ring copies that view and
- * restores cells that differ. A raw buffer has no component owner, so the ring does not mark a slot
- * changed; {@link WordBlock.diffInto} sees the restored words.
+ * The block is not part of world rollback or a world save. Pass {@link WordBlock.rows} to `SnapshotRing` to
+ * capture and restore it. A restore writes the differing words and marks no component, and
+ * {@link WordBlock.diffInto} sees what it wrote.
  */
 
-import { ArgumentError, collectDirtyCells, SpecError, World } from "@phughesmcr/miski";
+import type { SlotBuffer } from "@/checkpoint/snapshot-ring.ts";
+import { collectDirtyCells } from "@/component/dirty-compare.ts";
+import { ArgumentError, SpecError } from "@/errors.ts";
+import { World } from "@/world/world.ts";
 import { SharedPartitionedBuffer } from "@phughesmcr/partitionedbuffer";
-
-/**
- * What {@link createWordBlock} reads from a world: how many slots exist, and how far
- * {@link WordBlock.diffInto} scans. A `World` satisfies this.
- */
-export type WordBlockHost = {
-  readonly entities: {
-    readonly capacity: number;
-    readonly highWater: number;
-  };
-};
 
 /** Options for {@link createWordBlock}. */
 export type WordBlockOptions = {
@@ -38,9 +31,9 @@ export type WordBlockOptions = {
    */
   readonly vec3Fields?: readonly number[];
   /**
-   * When `true`, the block is a `SharedArrayBuffer` from `SharedPartitionedBuffer`, the same opt-in as
-   * `WorldSpec.sharedStorage`. The block is its own buffer, not `world.sharedMemory`.
-   * `PartitionedBuffer` extends `ArrayBuffer`, so the unshared block is a plain `ArrayBuffer`.
+   * Whether the block is a `SharedArrayBuffer` from `SharedPartitionedBuffer`. Default: the world's
+   * `sharedStorage` setting. The block is its own buffer, not `world.sharedMemory`.
+   * `PartitionedBuffer` extends `ArrayBuffer`, so an unshared block is a plain `ArrayBuffer`.
    */
   readonly shared?: boolean;
 };
@@ -64,14 +57,16 @@ export class WordBlock {
   readonly vec3Fields: readonly number[];
   /** `true` when {@link ints} is a view of a `SharedArrayBuffer`. */
   readonly shared: boolean;
-  readonly #entities: WordBlockHost["entities"];
+  /** The block as slot rows, for `new SnapshotRing(instances, depth, [block.rows])`. */
+  readonly rows: SlotBuffer;
+  readonly #detach: () => void;
 
   /**
    * Bind a block to `world`. Prefer {@link createWordBlock}.
    * @param world - Supplies the slot count and the high-water mark {@link diffInto} scans
    * @param spec - Row width, vec3 offsets, and the shared-storage opt-in
    */
-  constructor(world: WordBlockHost, spec: WordBlockOptions) {
+  constructor(world: World, spec: WordBlockOptions) {
     if (!(world instanceof World)) throw new SpecError("createWordBlock requires a World");
     if (spec === null || typeof spec !== "object") throw new SpecError("createWordBlock spec must be an object");
     const words = spec.words;
@@ -101,7 +96,7 @@ export class WordBlock {
     if (!Number.isSafeInteger(cells)) {
       throw new SpecError(`word block is too large: capacity ${String(capacity)} times words ${String(words)}`);
     }
-    const shared = spec.shared === true;
+    const shared = spec.shared ?? world.sharedMemory !== null;
     const byteLength = cells * 4;
     let bytes: ArrayBuffer | SharedArrayBuffer;
     if (shared) {
@@ -112,13 +107,22 @@ export class WordBlock {
     } else {
       bytes = new ArrayBuffer(byteLength);
     }
-    this.#entities = world.entities;
     this.capacity = capacity;
     this.words = words;
     this.ints = new Int32Array(bytes);
     this.floats = new Float32Array(bytes);
     this.vec3Fields = fields;
     this.shared = shared;
+    const ints = this.ints;
+    this.rows = Object.freeze({ data: ints, stride: words, entities: world.entities });
+    this.#detach = world.entities.onCreate((slot) => {
+      ints.fill(0, slot * words, slot * words + words);
+    });
+  }
+
+  /** Stop zeroing rows on create. Call this to drop a block while its world lives on. */
+  detach(): void {
+    this.#detach();
   }
 
   /**
@@ -130,7 +134,7 @@ export class WordBlock {
   }
 
   /**
-   * Zero one entity's words. Call this when the slot is created and when it is destroyed.
+   * Zero one entity's words. Creating an entity already does this for its slot.
    * @throws {ArgumentError} If `slot` is not an integer in range
    */
   clearSlot(slot: number): void {
@@ -146,6 +150,8 @@ export class WordBlock {
    *
    * `shadow` is the same shape as {@link ints} (an int view, not the float view). A store through
    * either view changes those bits, so it shows up here and does not set a component dirty bit.
+   * Slots are compared whether or not an entity lives there: a destroyed entity's slot is reported
+   * while its words differ, so check `entities.isActive` or your own free flag if that matters.
    * Allocates nothing and does not copy `shadow`. Copy it after sending.
    * @param shadow - Previous words, at least `highWater * words` cells
    * @param out - Receives differing slots in ascending order
@@ -153,15 +159,15 @@ export class WordBlock {
    * @throws {ArgumentError} If the views are too short or `out` cannot hold every differing slot
    */
   diffInto(shadow: ArrayLike<number>, out: { readonly length: number; [index: number]: number }): number {
-    return collectDirtyCells(this.ints, shadow, this.words, this.#entities.highWater, out);
+    return collectDirtyCells(this.ints, shadow, this.words, this.rows.entities.highWater, out);
   }
 }
 
 /**
- * Allocate one row-major word block for `world`'s slots.
+ * Allocate one row-major word block for `world`'s slots. Rows are zeroed from then on as entities are created.
  * @param world - The world whose capacity and high-water mark the block follows
  * @param spec - Row width, vec3 offsets, and the shared-storage opt-in
  */
-export function createWordBlock(world: WordBlockHost, spec: WordBlockOptions): WordBlock {
+export function createWordBlock(world: World, spec: WordBlockOptions): WordBlock {
   return new WordBlock(world, spec);
 }
