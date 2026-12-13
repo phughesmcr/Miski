@@ -12,7 +12,7 @@ sugar crash mid-frame.
 [![JSR](https://jsr.io/badges/@phughesmcr/miski)](https://jsr.io/@phughesmcr/miski)
 [![MIT](https://badgen.net/badge/license/MIT/blue)](./LICENSE)
 [![TypeScript](https://badgen.net/badge/icon/typescript?icon=typescript&label)](https://www.typescriptlang.org/)
-[![Deno](https://img.shields.io/badge/deno-^2.9.7-lightgrey?logo=deno)](https://deno.com/)
+[![Deno](https://img.shields.io/badge/deno-^2.9.9-lightgrey?logo=deno)](https://deno.com/)
 [![Bun](https://img.shields.io/badge/bun-%5E1.3.0-lightgrey?logo=bun)](https://bun.sh/)
 [![Node](https://img.shields.io/badge/node-%5E24.0.0-lightgrey?logo=node.js)](https://nodejs.org/)
 
@@ -68,13 +68,13 @@ Pick your runtime. Same package, same sweetness.
 
 ```bash
 # Node
-npx jsr add @phughesmcr/miski@1.0.0-beta.5
+npx jsr add @phughesmcr/miski@1.0.0-beta.6
 
 # Deno
-deno add jsr:@phughesmcr/miski@1.0.0-beta.5
+deno add jsr:@phughesmcr/miski@1.0.0-beta.6
 
 # Bun
-bunx jsr add @phughesmcr/miski@1.0.0-beta.5
+bunx jsr add @phughesmcr/miski@1.0.0-beta.6
 ```
 
 ```ts
@@ -1093,7 +1093,7 @@ Sweet doesn't mean soft. Miski is tuned for Deno game-loop workloads where
 **frame time** and **GC pressure** matter more than winning a synthetic
 leaderboard.
 
-Local tasting notes — measured on Deno 2.9.7 (the pinned toolchain), aarch64
+Local tasting notes — measured on Deno 2.9.7, aarch64
 macOS, `deno task bench:user`; each figure is the mean of three runs, which
 agreed within about 3%:
 
@@ -1134,7 +1134,7 @@ deno task bench:all
 
 ## :hammer_and_wrench: Development
 
-Miski uses **Deno 2.9.7** for local validation and CI. Kitchen rules and floor
+Miski uses **Deno 2.9.9** for local validation and CI. Kitchen rules and floor
 plans live in [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 
 ```bash

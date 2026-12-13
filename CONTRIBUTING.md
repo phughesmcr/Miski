@@ -97,7 +97,7 @@ Bun 1.3 package installs, consumer declaration checks, and a Chromium browser
 bundle. This requires Node/npm/Bun and an external Playwright installation.
 Set `MISKI_PLAYWRIGHT_MODULE` to Playwright's `index.mjs` path and install its
 Chromium binary first. The workflow installs browser tooling under
-`$RUNNER_TEMP`; no browser tooling ships with Miski. Use Deno 2.9.7 for local
+`$RUNNER_TEMP`; no browser tooling ships with Miski. Use Deno 2.9.9 for local
 release validation to match CI.
 
 ## Naming and comments
