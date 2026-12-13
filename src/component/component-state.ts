@@ -47,6 +47,11 @@ export type ComponentState = {
   ownerFlags: Uint8Array | null;
   /** The changed window: owner slots written since the last refresh. Always empty for tag components. */
   readonly changed: SlotSet;
+  /**
+   * Sticky dirty slots for API writes, or `null` when disabled or the component is a tag.
+   * Not cleared by refresh. Direct `partitions` stores do not add to it; compare those with `collectDirty`.
+   */
+  readonly dirty: SlotSet | null;
   /** `true` when columns are capped (sparse) and rows must be mapped before a slot is written. */
   readonly usesSparseStorage: boolean;
   /** Dense and sparse partition keys in stable registration order. */
@@ -184,6 +189,7 @@ export function createComponentState(
   capacity: number,
   buffer: PartitionedBuffer | SharedPartitionedBuffer,
   links: ComponentStateLinks,
+  trackDirty = false,
 ): ComponentState {
   const maxOwners = component.maxOwners ?? 0;
   const partition = getWorldPartition(component, capacity);
@@ -252,6 +258,9 @@ export function createComponentState(
     packSlot,
     capacity,
   });
+  // Reserved up front so the first API write does not allocate the member list.
+  const dirty = trackDirty && storage !== null ? new SlotSet(capacity, capacity) : null;
+  if (dirty !== null) dirty.reserve(capacity);
   const instance = new ComponentInstance({
     id,
     has: links.has,
@@ -265,6 +274,7 @@ export function createComponentState(
     trackRestore: links.trackRestore,
     restoreHost: links.restoreHost,
     decode,
+    dirty: trackDirty ? dirty : undefined,
   } as never) as DynamicComponentInstance;
   // Owner and changed lists hold at most the cap (or world capacity when uncapped).
   const listCapacity = maxOwners === 0 ? capacity : Math.min(maxOwners, capacity);
@@ -274,6 +284,7 @@ export function createComponentState(
     owners: new SlotSet(capacity, listCapacity),
     ownerFlags: null,
     changed: new SlotSet(capacity, listCapacity),
+    dirty,
     usesSparseStorage,
     storageKeys,
     storageColumns,

@@ -1,4 +1,10 @@
-import { ComponentDataError, ComponentOwnershipError, EntityNotFoundError, formatEntityOutOfRange } from "@/errors.ts";
+import {
+  ComponentDataError,
+  ComponentOwnershipError,
+  EntityNotFoundError,
+  formatEntityOutOfRange,
+  WorldStateError,
+} from "@/errors.ts";
 import type { ComponentInstanceSpec, RestoreHost } from "@/types/component.ts";
 import type {
   ComponentData,
@@ -9,9 +15,10 @@ import type {
 } from "@/types/partitions.ts";
 import { type Entity, entityIndex } from "@/entity/entity.ts";
 import { hasOwnProperty } from "@/utils.ts";
-import { $_RAW_RESTORE_KEY, $_RESTORE_HOST_KEY } from "@/constants.ts";
+import { $_RAW_RESTORE_KEY, $_RESTORE_HOST_KEY, DIRTY_SLOTS_DISABLED } from "@/constants.ts";
 import type { ColumnWriter } from "./storage-proxy.ts";
 import type { Component } from "./component.ts";
+import type { SlotSet } from "./slot-set.ts";
 
 /**
  * A ComponentInstance is the world-local representation of a component.
@@ -34,6 +41,9 @@ export class ComponentInstance<
 
   /** Ownership-guarded changed marker for hot paths */
   readonly #markChanged: (entity: Entity) => boolean;
+
+  /** Sticky dirty slots: `undefined` when the world did not enable them, `null` for tags. */
+  readonly #dirty: SlotSet | null | undefined;
 
   /** Revision provider */
   readonly #getRevision: () => number;
@@ -65,10 +75,11 @@ export class ComponentInstance<
    * entity fields are typed arrays holding raw values (0 / 1, label index, packed handle or -1); string / object fields
    * are JS arrays.
    *
-   * Direct access is an unguarded escape hatch: writes are not validated, ownership-checked or change-tracked, and
-   * writes to non-owner slots are never reported by `getChanged`. For components with `maxOwners`, a non-owner write
-   * may temporarily occupy one of the capped dense rows; those rows are reclaimed (and their data discarded) the next
-   * time an add needs them, so stray writes can never block an owner from being added.
+   * Direct access is an unguarded escape hatch: writes are not validated or ownership-checked, and they do not set
+   * the sticky dirty bit or `getChanged`. `collectDirty` sees an owner slot by comparing the cells with a shadow.
+   * A Proxy on these columns would see the store and allocate on every write. For components with `maxOwners`, a
+   * non-owner write may temporarily occupy one of the capped dense rows; those rows are reclaimed (and their data
+   * discarded) the next time an add needs them, so stray writes can never block an owner from being added.
    */
   readonly storage: TStorage extends null ? null : ComponentStorage<TStorage>;
 
@@ -84,6 +95,7 @@ export class ComponentInstance<
       has,
       id,
       markChanged,
+      dirty,
       proxy,
       storage,
       type,
@@ -97,6 +109,7 @@ export class ComponentInstance<
     this.id = id;
     this.#has = has;
     this.#markChanged = markChanged;
+    this.#dirty = dirty;
     this.#getRevision = getRevision ?? (() => 0);
     this.#trackRestore = trackRestore ?? (() => {});
     this.#restoreHost = restoreHost ?? { highWater: capacity, assertNotInReuseVeto: () => {} };
@@ -127,7 +140,7 @@ export class ComponentInstance<
     return this.#has(entity);
   }
 
-  /** Mark an owning data component entity as changed. */
+  /** Mark an owning data component entity as changed. Also sets its dirty bit when dirty slots are enabled. */
   markChanged(entity: Entity): boolean {
     return this.#markChanged(entity);
   }
@@ -145,6 +158,34 @@ export class ComponentInstance<
   /** @internal The owning world's high-water mark and reuse-veto check. */
   get [$_RESTORE_HOST_KEY](): RestoreHost {
     return this.#restoreHost;
+  }
+
+  /**
+   * `true` when an owning entity's storage was written through the API since the last {@link clearDirty}.
+   * A direct `storage.partitions` store leaves this `false`. Inactive entities and non-owners are `false`.
+   * @throws {WorldStateError} When the world was constructed without `dirtySlots: true`
+   */
+  isDirty(entity: Entity): boolean {
+    const dirty = this.#dirty;
+    if (dirty === undefined) throw new WorldStateError(DIRTY_SLOTS_DISABLED);
+    return dirty !== null && this.#has(entity) && dirty.has(entityIndex(entity));
+  }
+
+  /**
+   * Clear one entity's dirty bit, or every dirty bit for this component when `entity` is omitted.
+   * @throws {WorldStateError} When the world was constructed without `dirtySlots: true`
+   */
+  clearDirty(entity?: Entity): void {
+    const dirty = this.#dirty;
+    if (dirty === undefined) throw new WorldStateError(DIRTY_SLOTS_DISABLED);
+    if (dirty === null) return;
+    if (entity === undefined) {
+      dirty.clear();
+      return;
+    }
+    if (!this.#has(entity)) return;
+    const slot = entityIndex(entity);
+    if (dirty.has(slot)) dirty.remove(slot);
   }
 
   /**

@@ -188,7 +188,11 @@ Deno.test("rollback restores capped mappings and pre-scope changes with fresh re
   assertEquals(world.components.getDataOrThrow(position, first), { x: 5, y: 2 }, "Restore first sparse mapping");
   assertEquals(world.components.getDataOrThrow(position, second), { x: 3, y: 4 }, "Restore other shared columns");
   assert(!instance.has(third), "Discard speculative owner");
-  assertEquals(ids(world.components.getChanged(position)), [first], "Restore original changed window");
+  assertEquals(
+    ids(world.components.getChanged(position)),
+    [first, second],
+    "Restore the original changed window, then add what the restore rewrote",
+  );
   assert(instance.revision > revision, "Rollback never reuses component revision tokens");
 });
 

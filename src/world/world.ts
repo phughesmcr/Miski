@@ -41,7 +41,13 @@ import { captureRollbackState, commitRollbackState, restoreRollbackState } from 
 import { type WorldSaveHost, worldSaveHost } from "@/serialization/host.ts";
 import { constructWorldAPIs } from "./world-api-facade.ts";
 import { noop } from "@/utils.ts";
-import { assertWorldState, describeSharedStorageError, describeSlotOptionsError, isValidWorldSpec } from "./utils.ts";
+import {
+  assertWorldState,
+  describeDirtySlotsError,
+  describeSharedStorageError,
+  describeSlotOptionsError,
+  isValidWorldSpec,
+} from "./utils.ts";
 import { WorldMutations } from "./world-mutations.ts";
 import { PrefabSpawner } from "@/prefab/prefab-spawner.ts";
 
@@ -327,6 +333,8 @@ export class World {
     }
     const slotError = describeSlotOptionsError(spec);
     if (slotError !== null) throw new SpecError(`Invalid WorldSpec: ${slotError}`);
+    const dirtyError = describeDirtySlotsError(spec);
+    if (dirtyError !== null) throw new SpecError(`Invalid WorldSpec: ${dirtyError}`);
     if (isValidWorldSpec(spec) === false) {
       throw new SpecError("Invalid WorldSpec");
     }
@@ -347,6 +355,7 @@ export class World {
       packSlot,
       (entity) => this.#entityManager.isActive(entity),
       spec.sharedStorage === true,
+      spec.dirtySlots === true,
       this.#entityManager,
     );
 
@@ -724,7 +733,7 @@ export class World {
     this.#entityManager.assertNotInReuseVeto();
     this.#closeRollbackState(state);
     this.#entityManager.restoreState(state.entities);
-    this.#componentManager.restoreSnapshot(state.componentSnapshot);
+    this.#componentManager.restoreSnapshot(state.componentSnapshot, true);
     this.#archetypeManager.restoreState(state.archetypes);
     if (state.relations !== undefined) this.#relationManager?.restoreState(state.relations);
     this.#queryManager.invalidate();

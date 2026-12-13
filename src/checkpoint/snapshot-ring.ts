@@ -17,9 +17,27 @@ type RingColumn = {
   readonly copyUnits: readonly BitView[];
   readonly unitsPerCell: number;
   readonly unitsPerWord: number;
-  /** Index into the ring's instances of the component this column belongs to. */
+  /** Elements one slot holds: 1 for a component column, the row width for a {@link SlotBuffer}. */
+  readonly stride: number;
+  /** Index of the column's owner: an instance, then a buffer. */
   readonly owner: number;
 };
+
+/**
+ * A caller-owned numeric array laid out by entity slot: slot `s` holds the elements `[s * stride, (s + 1) * stride)`.
+ * {@link SnapshotRing} copies one beside component columns, for per-entity data that is not a component: a flat word
+ * block, a matrix palette, a physics engine's state.
+ */
+export type SlotBuffer = {
+  /** The live array. The ring keeps this view. */
+  readonly data: TypedArray;
+  /** Elements per slot. A positive integer. */
+  readonly stride: number;
+  /** The slots the rows belong to, normally `world.entities`. `highWater` bounds a restore. */
+  readonly entities: { readonly highWater: number };
+};
+
+const NO_BUFFERS: readonly SlotBuffer[] = Object.freeze([]);
 
 /** View the whole `unit`s of a column's bytes. */
 function bitView(column: TypedArray, unit: number): BitView {
@@ -27,6 +45,43 @@ function bitView(column: TypedArray, unit: number): BitView {
   if (unit === 4) return new Uint32Array(column.buffer, column.byteOffset, length);
   if (unit === 2) return new Uint16Array(column.buffer, column.byteOffset, length);
   return new Uint8Array(column.buffer, column.byteOffset, length);
+}
+
+/** One live column with its `depth` copies and the views restore compares through. */
+function ringColumn(source: TypedArray, depth: number, owner: number, stride: number): RingColumn {
+  const copies: TypedArray[] = [];
+  const Ctor = source.constructor as TypedArrayConstructor;
+  for (let i = 0; i < depth; i++) copies.push(new Ctor(source.length));
+  const unit = Math.min(source.BYTES_PER_ELEMENT, 4);
+  const aligned = source.byteOffset % 4 === 0;
+  return {
+    source,
+    copies,
+    words: aligned ? bitView(source, 4) as Uint32Array : null,
+    copyWords: aligned ? copies.map((copy) => bitView(copy, 4) as Uint32Array) : [],
+    units: bitView(source, unit),
+    copyUnits: copies.map((copy) => bitView(copy, unit)),
+    unitsPerCell: source.BYTES_PER_ELEMENT / unit,
+    unitsPerWord: 4 / unit,
+    stride,
+    owner,
+  };
+}
+
+function checkSlotBuffer(buffer: SlotBuffer): void {
+  const data = buffer?.data;
+  if (
+    !ArrayBuffer.isView(data) || data instanceof DataView || data instanceof BigInt64Array ||
+    data instanceof BigUint64Array
+  ) {
+    throw new SpecError("SnapshotRing buffer data must be a numeric typed array");
+  }
+  if (!Number.isInteger(buffer.stride) || buffer.stride < 1) {
+    throw new SpecError(`SnapshotRing buffer stride must be a positive integer, got ${String(buffer.stride)}`);
+  }
+  if (typeof buffer.entities?.highWater !== "number") {
+    throw new SpecError("SnapshotRing buffer needs the entities whose slots its rows belong to");
+  }
 }
 
 /**
@@ -42,6 +97,9 @@ function bitView(column: TypedArray, unit: number): BitView {
  * revision (so `queryRevision` moves), and each owner slot whose cell differs is marked changed (so `getChanged`
  * reports it). Cells are compared bit for bit, so `-0` differs from `0` and two NaN payloads differ.
  *
+ * A {@link SlotBuffer} is copied and restored the same way, `stride` elements per slot. It belongs to no component, so
+ * restoring it writes the differing cells and marks nothing.
+ *
  * Restore covers the slots below the world's `entities.highWater`, taking the higher of its value at capture and its
  * value now. A slot at or above both held no entity at either time, so only an unguarded raw write could differ
  * there, and it is left as it is.
@@ -53,7 +111,9 @@ function bitView(column: TypedArray, unit: number): BitView {
 export class SnapshotRing {
   readonly #columns: readonly RingColumn[];
   readonly #instances: readonly DynamicComponentInstance[];
-  /** `highWater` of each instance's world at each capture: `[capture * instances + instance]`. */
+  /** Where each owner's `highWater` comes from: every instance's world, then every buffer's entities. */
+  readonly #hosts: readonly { readonly highWater: number }[];
+  /** Each owner's `highWater` at each capture: `[capture * owners + owner]`. */
   readonly #bounds: Uint32Array;
   /** Per-instance "a restored cell differed" flags, reused by every {@link restore}. */
   readonly #dirty: Uint8Array;
@@ -69,14 +129,20 @@ export class SnapshotRing {
    * Copy the dense numeric columns of `instances`, retaining `depth` captures.
    * @param instances - Component instances whose dense numeric columns are copied. Column views are kept.
    * @param depth - How many captures to retain. At least 1.
-   * @throws {SpecError} If `depth` is not a positive integer, or an instance has no dense numeric columns
+   * @param buffers - Slot-strided arrays to copy beside the components
+   * @throws {SpecError} If `depth` is not a positive integer, nothing is tracked, an instance has no dense numeric
+   * columns, or a buffer is not a numeric typed array with a positive stride
    */
-  constructor(instances: readonly DynamicComponentInstance[], depth: number) {
+  constructor(
+    instances: readonly DynamicComponentInstance[],
+    depth: number,
+    buffers: readonly SlotBuffer[] = NO_BUFFERS,
+  ) {
     if (!Number.isInteger(depth) || depth < 1) {
       throw new SpecError(`SnapshotRing depth must be a positive integer, got ${String(depth)}`);
     }
-    if (instances.length === 0) {
-      throw new SpecError("SnapshotRing needs at least one component instance");
+    if (instances.length === 0 && buffers.length === 0) {
+      throw new SpecError("SnapshotRing needs at least one component instance or buffer");
     }
     const columns: RingColumn[] = [];
     const slots: Uint8Array[] = [];
@@ -102,29 +168,21 @@ export class SnapshotRing {
         if (!ArrayBuffer.isView(column) || typeof (column as { getEntity?: unknown }).getEntity === "function") {
           throw new SpecError(`Component "${instance.name}" field "${key}" is not a dense numeric column`);
         }
-        const source = column as TypedArray;
-        const copies: TypedArray[] = [];
-        const Ctor = source.constructor as TypedArrayConstructor;
-        for (let slot = 0; slot < depth; slot++) copies.push(new Ctor(source.length));
-        const unit = Math.min(source.BYTES_PER_ELEMENT, 4);
-        const aligned = source.byteOffset % 4 === 0;
-        columns.push({
-          source,
-          copies,
-          words: aligned ? bitView(source, 4) as Uint32Array : null,
-          copyWords: aligned ? copies.map((copy) => bitView(copy, 4) as Uint32Array) : [],
-          units: bitView(source, unit),
-          copyUnits: copies.map((copy) => bitView(copy, unit)),
-          unitsPerCell: source.BYTES_PER_ELEMENT / unit,
-          unitsPerWord: 4 / unit,
-          owner: i,
-        });
+        columns.push(ringColumn(column as TypedArray, depth, i, 1));
       }
       slots.push(new Uint8Array((partitions[keys[0]!] as TypedArray).length));
     }
+    const hosts: { readonly highWater: number }[] = instances.map((instance) => instance[$_RESTORE_HOST_KEY]);
+    for (let i = 0; i < buffers.length; i++) {
+      const buffer = buffers[i]!;
+      checkSlotBuffer(buffer);
+      columns.push(ringColumn(buffer.data, depth, hosts.length, buffer.stride));
+      hosts.push(buffer.entities);
+    }
     this.#columns = columns;
     this.#instances = instances.slice();
-    this.#bounds = new Uint32Array(depth * instances.length);
+    this.#hosts = hosts;
+    this.#bounds = new Uint32Array(depth * hosts.length);
     this.#dirty = new Uint8Array(instances.length);
     this.#slots = slots;
     this.#depth = depth;
@@ -148,10 +206,8 @@ export class SnapshotRing {
       const column = columns[i]!;
       column.copies[slot]!.set(column.source);
     }
-    const instances = this.#instances;
-    for (let i = 0; i < instances.length; i++) {
-      this.#bounds[slot * instances.length + i] = instances[i]![$_RESTORE_HOST_KEY].highWater;
-    }
+    const hosts = this.#hosts;
+    for (let i = 0; i < hosts.length; i++) this.#bounds[slot * hosts.length + i] = hosts[i]!.highWater;
     this.#next = slot + 1 === this.#depth ? 0 : slot + 1;
     if (this.#count < this.#depth) this.#count++;
   }
@@ -173,15 +229,17 @@ export class SnapshotRing {
     }
     const slot = (this.#next - age + this.#depth) % this.#depth;
     const columns = this.#columns;
+    const hosts = this.#hosts;
     const dirty = this.#dirty;
     dirty.fill(0);
     for (let i = 0; i < columns.length; i++) {
       const column = columns[i]!;
       const owner = column.owner;
-      const captured = this.#bounds[slot * instances.length + owner]!;
-      const current = instances[owner]![$_RESTORE_HOST_KEY].highWater;
-      const cells = Math.min(column.source.length, captured > current ? captured : current);
-      if (this.#restoreColumn(column, slot, cells, this.#slots[owner]!)) dirty[owner] = 1;
+      const captured = this.#bounds[slot * hosts.length + owner]!;
+      const current = hosts[owner]!.highWater;
+      const cells = Math.min(column.source.length, (captured > current ? captured : current) * column.stride);
+      const flags = owner < instances.length ? this.#slots[owner]! : null;
+      if (this.#restoreColumn(column, slot, cells, flags) && flags !== null) dirty[owner] = 1;
     }
     for (let i = 0; i < instances.length; i++) {
       if (dirty[i] === 1) instances[i]![$_RAW_RESTORE_KEY](this.#slots[i]!);
@@ -189,10 +247,11 @@ export class SnapshotRing {
   }
 
   /**
-   * Write the differing cells among the first `cells` of one column, a word at a time, flagging their slots.
+   * Write the differing cells among the first `cells` of one column, a word at a time, flagging their slots when
+   * `changed` is given (a component column, one cell per slot).
    * @returns whether any cell differed
    */
-  #restoreColumn(column: RingColumn, slot: number, cells: number, changed: Uint8Array): boolean {
+  #restoreColumn(column: RingColumn, slot: number, cells: number, changed: Uint8Array | null): boolean {
     const { words, units, unitsPerCell, unitsPerWord } = column;
     const copy = column.copyUnits[slot]!;
     const end = cells * unitsPerCell;
@@ -206,7 +265,7 @@ export class SnapshotRing {
         for (let u = unit; u < unit + unitsPerWord; u++) {
           if (units[u] === copy[u]) continue;
           units[u] = copy[u]!;
-          changed[Math.floor(u / unitsPerCell)] = 1;
+          if (changed !== null) changed[Math.floor(u / unitsPerCell)] = 1;
           differed = true;
         }
       }
@@ -215,7 +274,7 @@ export class SnapshotRing {
     for (; unit < end; unit++) {
       if (units[unit] === copy[unit]) continue;
       units[unit] = copy[unit]!;
-      changed[Math.floor(unit / unitsPerCell)] = 1;
+      if (changed !== null) changed[Math.floor(unit / unitsPerCell)] = 1;
       differed = true;
     }
     return differed;

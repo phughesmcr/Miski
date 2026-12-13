@@ -134,6 +134,34 @@ function constructComponentAPI(host: WorldApiHost): WorldComponentAPI {
     getChanged: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
       component: ComponentReference<TValue, TStorage>,
     ) => host.componentManager.getChanged(component),
+    isDirty: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+      component: ComponentReference<TValue, TStorage>,
+      entity: Entity,
+    ) => {
+      host.assertInitialized();
+      return host.componentManager.getInstanceOrThrow(component).isDirty(entity);
+    },
+    clearDirty: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+      component: ComponentReference<TValue, TStorage>,
+      entity?: Entity,
+    ) => {
+      host.assertInitialized();
+      host.componentManager.getInstanceOrThrow(component).clearDirty(entity);
+    },
+    getDirty: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+      component: ComponentReference<TValue, TStorage>,
+    ) => {
+      host.assertInitialized();
+      return host.componentManager.getDirty(component);
+    },
+    collectDirty: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
+      component: ComponentReference<TValue, TStorage>,
+      shadow: readonly ArrayLike<number>[],
+      out: { readonly length: number; [index: number]: number },
+    ) => {
+      host.assertInitialized();
+      return host.componentManager.collectDirty(component, shadow, out);
+    },
     getData: <TValue extends SchemaOrNull, TStorage extends SchemaOrNull = TValue>(
       component: ComponentReference<TValue, TStorage>,
       entity: Entity,
@@ -219,6 +247,7 @@ function constructEntityAPI(host: WorldApiHost): WorldEntityAPI {
       host.assertInitialized();
       return host.mutations.createEntityAt(slot, bundle);
     },
+    onCreate: (listener: (slot: number) => void) => host.entityManager.onCreate(listener),
     setReuseVeto: (veto: ((slot: number) => boolean) | null) => {
       host.assertInitialized();
       host.entityManager.setReuseVeto(veto);

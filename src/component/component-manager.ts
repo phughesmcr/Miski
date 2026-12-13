@@ -1,15 +1,17 @@
 import { type BufferLayout, PartitionedBuffer, SharedPartitionedBuffer } from "@phughesmcr/partitionedbuffer";
 
-import { $_COMPONENT_ID_KEY } from "@/constants.ts";
+import { $_COMPONENT_ID_KEY, DIRTY_SLOTS_DISABLED } from "@/constants.ts";
 import { type EntityArray, packEntity, type PackSlot } from "@/entity/entity.ts";
 import { SlotPackIteratorPool } from "@/entity/pooled-entity-iterator.ts";
 import {
+  ArgumentError,
   ComponentDataError,
   componentDisplayName,
   EntityNotFoundError,
   formatComponentNotRegistered,
   maxOwnersError,
   NotRegisteredError,
+  WorldStateError,
 } from "@/errors.ts";
 import type { DynamicComponent, DynamicComponentInstance, RestoreHost } from "@/types/component.ts";
 import { type Entity, entityIndex } from "@/entity/entity.ts";
@@ -30,6 +32,7 @@ import {
   type SparseColumn,
 } from "./component-state.ts";
 import { prepareEntityStorageData, writeEntityStorageData, writeEntityStorageRow } from "./component-storage-write.ts";
+import { dirtyColumnsDiffer } from "./dirty-compare.ts";
 import { decodeFieldValue, encodeFieldValue, sideDefault } from "./field-codec.ts";
 
 export type { ComponentManagerSnapshot };
@@ -92,6 +95,13 @@ export class ComponentManager {
   #nextWorldRevision: () => number;
   /** Canonical entity liveness check supplied by the owning world. */
   #isActive: (entity: Entity) => boolean;
+  /** When true, API writes record a sticky per-slot dirty bit. Direct column stores do not. */
+  #trackDirty: boolean;
+
+  /** Bounds slot walks: no owner sits at or above `highWater`. */
+  #host: { readonly highWater: number };
+  /** Packs a live slot into the entity handle {@link collectDirty} writes. */
+  readonly #packSlot: PackSlot;
   /** Tracking callbacks used by rollback restore (allocated once). */
   readonly #snapshotHooks: ComponentSnapshotRestoreHooks = {
     ownerFlags: (state) => this.#ownerFlags(state),
@@ -107,7 +117,9 @@ export class ComponentManager {
    * @param packSlot - Packs a live slot into an entity handle (defaults to generation 0)
    * @param isActive - Validates canonical live entity handles
    * @param sharedStorage - Back columns with a SharedArrayBuffer. The caller has already checked support.
-   * @param restoreHost - The world's high-water mark and reuse-veto check, for code that restores raw columns
+   * @param trackDirty - Record sticky dirty slots for API writes
+   * @param restoreHost - The world's high-water mark and reuse-veto check, for code that restores or scans raw
+   * columns
    */
   constructor(
     capacity: number,
@@ -116,6 +128,7 @@ export class ComponentManager {
     packSlot: PackSlot = (slot) => packEntity(slot, 0),
     isActive: (entity: Entity) => boolean = (entity) => Number.isInteger(entity) && entity >= 0 && entity < capacity,
     sharedStorage = false,
+    trackDirty = false,
     restoreHost: RestoreHost = { highWater: capacity, assertNotInReuseVeto: () => {} },
   ) {
     // create the storage buffer
@@ -126,6 +139,9 @@ export class ComponentManager {
     this.#nextWorldRevision = nextWorldRevision;
     this.#iterators = new SlotPackIteratorPool(packSlot);
     this.#isActive = isActive;
+    this.#trackDirty = trackDirty;
+    this.#host = restoreHost;
+    this.#packSlot = packSlot;
     this.#registryByName = Object.create(null);
     this.#publicRegistry = {};
     this.#states = [];
@@ -148,7 +164,7 @@ export class ComponentManager {
           if (state !== undefined) this.#trackRestore(state, slots);
         },
         restoreHost,
-      });
+      }, trackDirty);
       this.#states.push(state);
       if (state.sideKeys.length > 0) this.#sideStates.push(state);
       this.#registryByName[component.name] = state.instance;
@@ -283,10 +299,13 @@ export class ComponentManager {
   #trackRestore(state: ComponentState, slots: Uint8Array): void {
     const flags = state.ownerFlags;
     const changed = state.changed;
+    const dirty = state.dirty;
     for (let slot = 0; slot < slots.length; slot++) {
       if (slots[slot] === 0) continue;
       slots[slot] = 0;
-      if (flags !== null && flags[slot] === 1 && !changed.has(slot)) changed.add(slot);
+      if (flags === null || flags[slot] !== 1) continue;
+      if (!changed.has(slot)) changed.add(slot);
+      if (dirty !== null && !dirty.has(slot)) dirty.add(slot);
     }
     this.#bumpRevision(state);
   }
@@ -294,6 +313,9 @@ export class ComponentManager {
   /** Mark a data component changed once per entity per refresh window. */
   #markChanged(state: ComponentState, slot: number): void {
     this.#bumpRevision(state);
+    // Sticky dirty bits survive refresh. Direct `partitions[key][slot] =` stores never reach here.
+    const dirty = state.dirty;
+    if (dirty !== null && !dirty.has(slot)) dirty.add(slot);
     const changed = state.changed;
     if (state.instance.storage === null || changed.has(slot)) return;
     changed.add(slot);
@@ -650,6 +672,79 @@ export class ComponentManager {
   }
 
   /**
+   * Entities whose storage was written through the API since the last `clearDirty`.
+   * Not cleared by refresh. Empty for a tag.
+   * @throws {WorldStateError} If the world was not constructed with `dirtySlots: true`
+   * @throws {NotRegisteredError} If the component is not registered
+   * @internal
+   */
+  getDirty<
+    TValue extends SchemaOrNull,
+    TStorage extends SchemaOrNull = TValue,
+  >(component: Component<TValue, TStorage> | string): IterableIterator<Entity> {
+    if (!this.#trackDirty) throw new WorldStateError(DIRTY_SLOTS_DISABLED);
+    const state = this.#states[this.getInstanceOrThrow(component).id]!;
+    const dirty = state.dirty;
+    if (dirty === null) return this.#iterators.open(state.changed, 0);
+    dirty.orderBySlot();
+    return this.#iterators.open(dirty, dirty.count);
+  }
+
+  /**
+   * Write owning entities whose dense numeric cells differ from `shadow` into `out`, in ascending slot order.
+   * Does not allocate, does not read the sticky bits, and does not update `shadow`.
+   * @throws {ArgumentError} If the component is capped, `shadow` does not match the columns, or `out` is too short
+   * @throws {NotRegisteredError} If the component is not registered
+   * @internal
+   */
+  collectDirty<
+    TValue extends SchemaOrNull,
+    TStorage extends SchemaOrNull = TValue,
+  >(
+    component: Component<TValue, TStorage> | string,
+    shadow: readonly ArrayLike<number>[],
+    out: { readonly length: number; [index: number]: number },
+  ): number {
+    const state = this.#states[this.getInstanceOrThrow(component).id]!;
+    const columns = state.storageColumns;
+    const name = state.instance.name;
+    if (state.usesSparseStorage) {
+      throw new ArgumentError(`collectDirty needs dense columns; component "${name}" is capped`);
+    }
+    if (shadow.length !== columns.length) {
+      throw new ArgumentError(
+        `collectDirty shadow has ${shadow.length} columns, component "${name}" has ${columns.length}`,
+      );
+    }
+    for (let c = 0; c < columns.length; c++) {
+      const copy = shadow[c];
+      const column = columns[c]!;
+      if (copy === undefined || copy.length !== column.length) {
+        throw new ArgumentError(
+          `collectDirty shadow column ${c} length ${
+            copy === undefined ? "missing" : copy.length
+          } does not match column length ${column.length}`,
+        );
+      }
+    }
+    if (columns.length === 0) return 0;
+    const flags = state.ownerFlags;
+    if (flags === null) return 0;
+    let written = 0;
+    const room = out.length;
+    const pack = this.#packSlot;
+    const end = this.#host.highWater;
+    for (let slot = 0; slot < end; slot++) {
+      if (flags[slot] !== 1 || !dirtyColumnsDiffer(columns, shadow, slot)) continue;
+      if (written === room) {
+        throw new ArgumentError(`collectDirty out length ${room} cannot hold every dirty slot`);
+      }
+      out[written++] = pack(slot);
+    }
+    return written;
+  }
+
+  /**
    * Get an iterable of all entities with a given component
    * @param component The component to get entities for
    * @returns An iterable of entities
@@ -899,6 +994,8 @@ export class ComponentManager {
     if (instance.storage !== null) {
       const changed = state.changed;
       if (changed.has(slot)) changed.remove(slot);
+      const dirty = state.dirty;
+      if (dirty !== null && dirty.has(slot)) dirty.remove(slot);
     }
     this.#bumpRevision(state);
     // Every column of a capped component shares one slot -> row index, so one delete unmaps the whole row.
@@ -947,8 +1044,11 @@ export class ComponentManager {
     return this.#states;
   }
 
-  /** Restore a full ownership + column snapshot for rollback. */
-  restoreSnapshot(snapshot: ComponentManagerSnapshot): void {
-    restoreComponentManagerSnapshot(this.#states, snapshot, this.#snapshotHooks);
+  /**
+   * Restore a full ownership + column snapshot, for rollback or a world load.
+   * @param rollback - Add the restored changes to the changed window
+   */
+  restoreSnapshot(snapshot: ComponentManagerSnapshot, rollback = false): void {
+    restoreComponentManagerSnapshot(this.#states, snapshot, this.#snapshotHooks, rollback);
   }
 }

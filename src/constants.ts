@@ -118,3 +118,6 @@ export const MAX_NAME_LENGTH: number = 255;
 export const FLOAT16_ARRAY: Float16ArrayConstructor | undefined = typeof Float16Array === "function" ?
   Float16Array :
   undefined;
+
+/** @internal Thrown by dirty-slot calls when the world was constructed without `dirtySlots: true`. */
+export const DIRTY_SLOTS_DISABLED = "Dirty slots are not enabled. Pass dirtySlots: true to the world.";

@@ -19,7 +19,17 @@
   held at either time is no longer reverted.
 - The reuse veto guard also covers `relations.add` / `remove` / `removeAll`,
   `SnapshotRing.restore` and `loadWorld`, which now throw `WorldStateError`
-  from inside the veto.
+  from inside the veto or a create listener.
+- `SnapshotRing` takes an optional third argument, `buffers`: caller-owned
+  `SlotBuffer`s (`{ data, stride, entities }`, slot `s` holding
+  `[s * stride, (s + 1) * stride)`) copied and restored beside the components,
+  with the same `highWater` bound. They mark nothing. A ring may hold buffers
+  alone. Use it for per-entity data that is not a component.
+- `world.entities.onCreate(slot => ...)` runs for every newly created entity,
+  by any route, before components are added, and returns a function that
+  removes the listener. Rollback and `loadWorld` restore entities, so they do
+  not call it. A listener must not change the world, and one that throws frees
+  the slot. Creating entities stays allocation-free.
 
 - `WorldSpec.sharedStorage: true` stores numeric columns in a `SharedArrayBuffer`
   via `SharedPartitionedBuffer`. The `world.sharedMemory` getter returns that
@@ -56,6 +66,40 @@
   allocator keeps a running count of occupied reserved slots. A veto that
   changes the world throws a `WorldStateError`, and a slot is re-checked after
   the veto answers. `createEcsWorld` accepts `reservedSlots` and `slotPolicy`.
+- `WorldSpec.dirtySlots: true` records a sticky per-slot dirty bit for writes
+  through the storage API (`set`, `setData`, the proxy, `markChanged`).
+  `isDirty`, `clearDirty` and `getDirty` read and clear it. `refresh` does not.
+  `getDirty` yields entities in ascending slot order. `isDirty` and `getDirty`
+  throw on an uninitialized world, as `clearDirty` already did. A direct
+  `storage.partitions` store does not set the bit: a Proxy on the column
+  allocated about 0.48 bytes per write. Compare the cells instead.
+  `world.components.collectDirty(component, shadow, out)` writes the owning
+  entities whose dense numeric cells differ from a caller-owned shadow (one
+  typed array per column, same lengths) into `out`, in slot order, and
+  allocates nothing. A flat row-major block uses
+  `collectDirtyCells(current, shadow, stride, slotCount, out)`, which writes
+  differing slots, comparing the bits of float views so integers stored in them
+  are told apart. Neither copies the shadow; copy it after sending. Rollback and
+  `loadWorld` set the sticky bit of every owner they give back or whose values
+  they rewrite, capped and string / object fields included, and drop the bit of
+  a slot that loses the component. `collectDirty` is bounded by `highWater`.
+  The default is off, so worlds that never read the bits allocate no dirty-slot
+  storage. The bits are not part of a save.
+- **Behaviour change:** a rollback adds every owner it gives back or rewrites to
+  the changed window, on top of the window captured with the scope. Before,
+  `getChanged` held only the captured window.
+- `@phughesmcr/miski/quake-compat` exports `createWordBlock(world, { words,
+  vec3Fields, shared })`: one flat row-major buffer, `slot * words + ofs`, with
+  `Int32Array` and `Float32Array` views of the same bytes. A vec3 is three
+  adjacent words. No view is allocated per slot. A row is zeroed when an entity
+  is created in its slot, and left alone on destroy; `clearSlot` zeros one by
+  hand and `detach` stops the zeroing. `diffInto(shadow, out)` is
+  `collectDirtyCells` over `[0, highWater)`, free slots included. The block is
+  a `SharedArrayBuffer` from `SharedPartitionedBuffer` (its own buffer, not
+  `world.sharedMemory`) when the world has `sharedStorage`, or as `shared` says,
+  and throws `SpecError` when `SharedArrayBuffer` is missing. Pass `block.rows`
+  to `SnapshotRing` to capture it. Core does not import this module. A reuse
+  delay is `entities.setReuseVeto`.
 
 ## 1.0.0-beta.5 — 2026-11-22
 

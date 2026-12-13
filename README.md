@@ -206,7 +206,12 @@ your call. `sharedStorage: true` keeps numeric columns in one
 not shared, and `PartitionedBuffer` cannot be one because it extends
 `ArrayBuffer`. Only column values are shared: which slots are live, their
 generations and a capped component's slot-to-row map stay on the creating
-thread.
+thread. `@phughesmcr/miski/quake-compat` exports `createWordBlock`: one flat
+row-major buffer (`slot * words + ofs`) with int and float views of the same
+bytes. Vec3s are three adjacent words. Creating an entity zeroes its slot's
+row; destroying one does not. The block is shared when the world is, unless
+`shared` says otherwise. `diffInto` compares a shadow, free slots included,
+and `SnapshotRing` captures `block.rows`. Core does not import it.
 
 Await `init()` or `onReady()` before running systems. `onReady()` also waits
 for pending async init hooks of systems registered later. Lifecycle hooks may
@@ -412,6 +417,43 @@ archetypes, or string / object columns, and it allocates only when it is
 constructed. Cells are restored by slot without generations: an entity that
 reuses a slot after the capture receives the old occupant's values.
 
+Per-entity data that is not a component goes in as the third argument, a list
+of `SlotBuffer`s: `{ data, stride, entities: world.entities }`, where slot `s`
+holds `data[s * stride]` up to `data[(s + 1) * stride]`. The ring copies and
+restores it with the same `highWater` bound and marks nothing.
+
+`dirtySlots: true` adds a sticky bit that `refresh` does not empty. `set`,
+`setData`, the proxy and `markChanged` set `isDirty`; `clearDirty` empties one
+entity or the whole component, and `getDirty` lists them in ascending slot
+order. A direct `storage.partitions[key][slot] = value` does not set the bit.
+A Proxy on the column would see that store and allocates about half a byte per
+write, which misses the hot-path budget.
+
+Compare the cells with a shadow you allocate once. One typed array per numeric
+column, each the same length as the column, plus a reusable `out`:
+
+```ts
+const columns = instance.storage.partitions;
+const shadow = [new Float32Array(columns.x.length), new Float32Array(columns.y.length)];
+const out = new Uint32Array(16);
+const count = world.components.collectDirty(Position, shadow, out);
+// out[0 .. count) are packed handles, slot order. Then shadow[0].set(columns.x).
+```
+
+`collectDirty` allocates nothing and does not read the sticky bits, so it works
+with `dirtySlots` off. A flat row-major word block (`slot * words + ofs`) calls
+`collectDirtyCells(current, shadow, words, slotCount, out)`, which writes the
+differing slots. `createWordBlock(...).diffInto(shadow, out)` does that for
+`[0, world.entities.highWater)`. Copy the shadow after sending. Pass
+`block.rows` to `SnapshotRing` to capture the block.
+
+Rollback and `loadWorld` set the sticky bit of every owner they give back or
+whose values they rewrite, including capped components and string / object
+fields, and drop the bit of a slot that loses the component. Fields with a
+`clone` hook always count as rewritten. `collectDirty` reads the cells, so it
+sees a restore with or without the bit. The default is off and allocates
+nothing. The bits are not part of a save.
+
 ### :ghost: Entities
 
 Packed generational handles (slot + generation). Destroying an entity recycles
@@ -436,6 +478,12 @@ instantiate, add or remove a relation pair, roll back, load, restore a
 prefab spawns take a slot directly, so a reserved band or a veto costs them no
 scan; `getAvailableCount()` is O(1) without a veto and asks a veto about every
 free slot.
+
+`onCreate(slot => ...)` runs for every new entity, by any route, before
+components are added: the place to initialize per-slot data kept outside
+components. It returns a function that removes the listener. Rollback and
+`loadWorld` restore entities and do not call it. A listener follows the veto's
+rule (it must not change the world), and one that throws frees the slot.
 
 ```ts
 const e = world.entities.createOrThrow();          // throws CapacityError when full
@@ -876,7 +924,9 @@ const typed = createEcsWorld({ capacity: 1024, schema, relations: { ChildOf: { e
 
 Rollback restores ownership, the component values of owned rows (dense and
 capped sparse), and the changed and archetype transition windows captured
-before the scope. Its cost scales with the owner count, not world capacity, so
+before the scope. It then adds every owner it gave back or rewrote to the
+changed window, so a consumer that read a speculative value hears of the
+restore. Its cost scales with the owner count, not world capacity, so
 raw writes to slots that do not own the component are not captured.
 Restoration is order-neutral: the next allocated slots and the iteration order
 of queries and owners match a world that never ran the speculative work.

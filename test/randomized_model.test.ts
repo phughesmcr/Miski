@@ -20,7 +20,7 @@ import {
   World,
   WorldRollbackScope,
 } from "../mod.ts";
-import { assert, assertEquals, assertStrictEquals } from "./helpers.ts";
+import { assert, assertEquals, assertStrictEquals, markRolledBack } from "./helpers.ts";
 
 const SEEDS = [1, 2, 3, 0xbeef, 0x5eed, 0xc0ffee, 12345, 987654321];
 const STEPS = 1500;
@@ -47,6 +47,7 @@ const fieldsOf: Record<string, readonly (readonly [string, number, number])[]> =
 };
 const capOf: Record<string, number> = { boss: BOSS_CAP };
 const isTag = (name: string): boolean => fieldsOf[name]!.length === 0;
+const dataComponents = components.filter((component) => !isTag(component.name));
 
 type QueryShape = { all?: string[]; any?: string[]; none?: string[]; include?: string[] };
 const byName: Record<string, DynamicComponent> = { position, health, boss, tagA, tagB };
@@ -510,7 +511,13 @@ async function run(seed: number, capacity: number): Promise<void> {
         for (const [op, failed] of ops) replay(control, op, failed);
         model = speculative;
       } else {
+        const marked = markRolledBack(subject, control, dataComponents);
         point.restore();
+        for (const [name, slots] of marked) {
+          for (const entity of model.live.keys()) {
+            if (slots.has(entityIndex(entity))) model.changed.get(name)!.add(entity);
+          }
+        }
         // Handles issued during the discarded scope are retired: later creates in their slots must not revive them.
         const known = new Set([...model.live.keys(), ...model.dead]);
         for (const entity of [...speculative.live.keys(), ...speculative.dead]) {

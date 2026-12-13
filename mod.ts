@@ -381,6 +381,7 @@
 
 // --- Core ---
 export { Component } from "@/component/component.ts";
+export { collectDirtyCells } from "@/component/dirty-compare.ts";
 export {
   AlreadyRegisteredError,
   ArgumentError,
@@ -419,6 +420,7 @@ export { World } from "@/world/world.ts";
 export type { BufferLayout } from "@phughesmcr/partitionedbuffer";
 export { WorldRollbackScope } from "@/rollback/rollback.ts";
 export { SnapshotRing } from "@/checkpoint/snapshot-ring.ts";
+export type { SlotBuffer } from "@/checkpoint/snapshot-ring.ts";
 export {
   asEntity,
   asSlotIndex,

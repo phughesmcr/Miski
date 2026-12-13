@@ -4,6 +4,8 @@ import {
   ArgumentError,
   asSlotIndex,
   CapacityError,
+  CommandBuffer,
+  Component,
   createEcsWorld,
   type Entity,
   entityGeneration,
@@ -303,4 +305,67 @@ Deno.test("createEcsWorld forwards reservedSlots and slotPolicy to its World", a
   assertStrictEquals(entityIndex(second), 3, "second slot");
   assertThrows(() => createEcsWorld({ capacity: 8, components: {}, reservedSlots: 9 }), SpecError, "reservedSlots");
   await ecs.world.destroy();
+});
+
+Deno.test("a create listener hears every way of creating an entity, and no restore", async () => {
+  const marker = new Component({ name: "listenerMarker" });
+  const world = new World({ capacity: 16, components: [marker] });
+  await world.init();
+  const heard: number[] = [];
+  const remove = world.entities.onCreate((slot) => heard.push(slot));
+  const prefab = new Prefab({ components: [[marker]] });
+
+  const first = world.entities.createOrThrow();
+  world.entities.createAt(asSlotIndex(9));
+  world.entities.create([[marker]]);
+  world.entities.instantiateMany(prefab, 2);
+  world.entities.instantiate(prefab);
+  const commands = new CommandBuffer(world);
+  commands.spawn([[marker]]);
+  commands.flush();
+  const live = Array.from(world.entities.getActive(), (entity) => entityIndex(entity)).sort((a, b) => a - b);
+  assertEquals([...heard].sort((a, b) => a - b), live, "once per created slot");
+
+  const save = saveWorld(world);
+  const scope = new WorldRollbackScope(world);
+  world.entities.destroy(first);
+  heard.length = 0;
+  scope.restore();
+  loadWorld(world, save);
+  assertEquals(heard, [], "restored entities are not new");
+
+  remove();
+  remove();
+  world.entities.createOrThrow();
+  assertEquals(heard, [], "a removed listener is not called");
+});
+
+Deno.test("a create listener cannot change the world, and a throwing one frees the slot", async () => {
+  const marker = new Component({ name: "listenerGuardMarker" });
+  const world = new World({ capacity: 16, components: [marker] });
+  await world.init();
+  assertThrows(() => world.entities.onCreate(null as never), ArgumentError, "must be a function");
+
+  const remove = world.entities.onCreate(() => world.entities.create());
+  assertThrows(() => world.entities.createOrThrow(), WorldStateError, "must not change the world");
+  assertEquals(world.entities.getActiveCount(), 0, "the failed create holds no slot");
+  assertThrows(() => world.entities.createAt(asSlotIndex(4), [[marker]]), WorldStateError, "must not change");
+  assertEquals(world.entities.getActiveCount(), 0, "nor does a failed bundle create");
+
+  remove();
+  world.entities.createAt(asSlotIndex(4), [[marker]]);
+  assertEquals(world.entities.getActiveCount(), 1, "the world is usable again");
+});
+
+Deno.test("a create listener that throws partway through a batch leaves no entity", async () => {
+  const marker = new Component({ name: "listenerBatchMarker" });
+  const world = new World({ capacity: 16, components: [marker] });
+  await world.init();
+  let calls = 0;
+  world.entities.onCreate(() => {
+    if (++calls === 3) throw new Error("third");
+  });
+  const prefab = new Prefab({ components: [[marker]] });
+  assertThrows(() => world.entities.instantiateMany(prefab, 4), Error, "third");
+  assertEquals(world.entities.getActiveCount(), 0, "the earlier instances are undone");
 });

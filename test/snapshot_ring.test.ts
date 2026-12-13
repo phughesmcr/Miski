@@ -72,6 +72,10 @@ Deno.test("SnapshotRing rejects a bad depth and a non-numeric column", async () 
   const label = world.components.getInstanceOrThrow(Label);
   assertThrows(() => new SnapshotRing([health], 0), SpecError, "positive integer");
   assertThrows(() => new SnapshotRing([], 1), SpecError, "at least one");
+  const rows = { data: new Int32Array(8), stride: 2, entities: world.entities };
+  assertThrows(() => new SnapshotRing([], 1, [{ ...rows, data: new BigInt64Array(2) as never }]), SpecError, "numeric");
+  assertThrows(() => new SnapshotRing([], 1, [{ ...rows, stride: 0 }]), SpecError, "stride");
+  assertThrows(() => new SnapshotRing([], 1, [{ ...rows, entities: {} as never }]), SpecError, "entities");
   assertThrows(() => new SnapshotRing([label], 2), SpecError, "string or object");
   assert(world.components.isRegistered(Health), "rejection does not unregister the component");
 });
@@ -214,4 +218,24 @@ Deno.test("SnapshotRing restore throws inside the reuse veto and writes nothing"
   });
   assertThrows(() => world.entities.create(), WorldStateError, "reuse veto");
   assertEquals(column[0], 3, "nothing was written");
+});
+
+Deno.test("a slot buffer is restored per row up to the high-water mark", async () => {
+  const world = new World({ capacity: 8, components: [Health] });
+  await world.init();
+  world.entities.createOrThrow();
+  const data = new Float32Array(8 * 3);
+  const bits = new Int32Array(data.buffer);
+  const ring = new SnapshotRing([], 1, [{ data, stride: 3, entities: world.entities }]);
+  bits[2] = -1; // two NaN payloads under the float view
+  ring.capture();
+  bits[2] = -2;
+  data[3 * 4] = 5; // slot 4: no entity held it at capture or at restore
+  ring.restore();
+  assertEquals(bits[2], -1, "the captured bits are back");
+  assertEquals(data[3 * 4], 5, "a row above the high-water mark is not touched");
+
+  world.entities.createAt(asSlotIndex(4));
+  ring.restore();
+  assertEquals(data[3 * 4], 0, "a row below the current mark is restored");
 });
