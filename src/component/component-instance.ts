@@ -49,7 +49,7 @@ export class ComponentInstance<
   readonly #getRevision: () => number;
 
   /** Raw-restore tracker: marks flagged owner slots changed and bumps the revision once */
-  readonly #trackRestore: (slots: Uint8Array) => void;
+  readonly #trackRestore: (slots: Uint8Array, end: number) => void;
 
   /** The owning world's view for raw restores */
   readonly #restoreHost: RestoreHost;
@@ -112,7 +112,8 @@ export class ComponentInstance<
     this.#dirty = dirty;
     this.#getRevision = getRevision ?? (() => 0);
     this.#trackRestore = trackRestore ?? (() => {});
-    this.#restoreHost = restoreHost ?? { highWater: capacity, assertNotInReuseVeto: () => {} };
+    this.#restoreHost = restoreHost ??
+      { highWater: capacity, peakHighWater: capacity, assertNotInReuseVeto: () => {} };
     this.#decode = decode;
     this.#writers = writers ?? null;
     this.#capacity = capacity;
@@ -151,8 +152,8 @@ export class ComponentInstance<
    * with 1 is marked changed (a non-owner is ignored, as raw writes are), the flags are cleared and the revision is
    * bumped.
    */
-  [$_RAW_RESTORE_KEY](slots: Uint8Array): void {
-    this.#trackRestore(slots);
+  [$_RAW_RESTORE_KEY](slots: Uint8Array, end: number): void {
+    this.#trackRestore(slots, end);
   }
 
   /** @internal The owning world's high-water mark and reuse-veto check. */

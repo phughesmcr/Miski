@@ -65,6 +65,8 @@ export class SlotAllocator {
 
   /** One past the highest slot occupied since the last {@link restore}. Releasing a slot does not lower it. */
   #highWater: number;
+  /** The highest mark a {@link restore} has replaced. */
+  #peak = 0;
 
   /** When non-null, `true` means `acquire` must skip that free slot. Not consulted by `acquireAt`. */
   #veto: ((slot: number) => boolean) | null = null;
@@ -121,6 +123,11 @@ export class SlotAllocator {
    */
   get highWater(): number {
     return this.#highWater;
+  }
+
+  /** The highest {@link highWater} so far: {@link restore} can lower that mark, never this one. */
+  get peakHighWater(): number {
+    return this.#highWater > this.#peak ? this.#highWater : this.#peak;
   }
 
   /**
@@ -310,6 +317,7 @@ export class SlotAllocator {
     this.#occupiedCount = this.#bits.getCount(true);
     this.#reservedOccupied = this.#countOccupiedBelow(this.#reserved);
     this.#cursor = Number.isInteger(cursor) && cursor >= 0 && cursor < this.#size ? cursor : 0;
+    this.#peak = this.peakHighWater;
     let mark = Number.isInteger(highWater) && highWater > 0 ? Math.min(highWater, this.#size) : 0;
     for (let i = words.length - 1; i >= 0; i--) {
       const word = words[i]!;

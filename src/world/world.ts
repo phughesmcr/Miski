@@ -419,7 +419,7 @@ export class World {
     }, components);
     this.#relationManager = RelationManager.hasRelations(components) ? relationManager : undefined;
     for (const instance of relationManager.instances) this.#mutations.markRelationInstance(instance.id);
-    this.relations = relationManager.createAPI(() => this.#assertInitialized());
+    this.relations = relationManager.createAPI(() => this.#assertInitialized(), this.#entityManager);
 
     this.#checkpointHost = {
       isEntityAlive: (entity) => this.#entityManager.isActive(entity),
@@ -757,6 +757,7 @@ export class World {
       relations: this.#relationManager,
       assertSaveReady: () => this.#assertInitialized(),
       assertLoadReady: () => {
+        this.#entityManager.assertNotInReuseVeto();
         this.#assertInitialized();
         if (this.#rollbackState !== undefined) {
           throw new WorldStateError("Cannot load a world save while a rollback scope is active.");

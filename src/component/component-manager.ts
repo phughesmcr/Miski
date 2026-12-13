@@ -131,7 +131,7 @@ export class ComponentManager {
     isActive: (entity: Entity) => boolean = (entity) => Number.isInteger(entity) && entity >= 0 && entity < capacity,
     sharedStorage = false,
     trackDirty = false,
-    restoreHost: RestoreHost = { highWater: capacity, assertNotInReuseVeto: () => {} },
+    restoreHost: RestoreHost = { highWater: capacity, peakHighWater: capacity, assertNotInReuseVeto: () => {} },
   ) {
     // create the storage buffer
     const storageSize = components.reduce((acc, component) => acc + getComponentStorageSize(component, capacity), 0);
@@ -161,9 +161,9 @@ export class ComponentManager {
           if (state !== undefined && state.ownerFlags?.[slot] === 1) this.#markChanged(state, slot);
         },
         getRevision: () => this.#states[id]?.revision ?? 0,
-        trackRestore: (slots) => {
+        trackRestore: (slots, end) => {
           const state = this.#states[id];
-          if (state !== undefined) this.#trackRestore(state, slots);
+          if (state !== undefined) this.#trackRestore(state, slots, end);
         },
         restoreHost,
       }, trackDirty);
@@ -298,11 +298,11 @@ export class ComponentManager {
    * Track a raw restore: mark each flagged owner slot changed, clear the flags and bump the revision once. Flagged
    * non-owner slots are ignored, as raw writes are.
    */
-  #trackRestore(state: ComponentState, slots: Uint8Array): void {
+  #trackRestore(state: ComponentState, slots: Uint8Array, end: number): void {
     const flags = state.ownerFlags;
     const changed = state.changed;
     const dirty = state.dirty;
-    for (let slot = 0; slot < slots.length; slot++) {
+    for (let slot = 0; slot < end; slot++) {
       if (slots[slot] === 0) continue;
       slots[slot] = 0;
       if (flags === null || flags[slot] !== 1) continue;

@@ -35,7 +35,7 @@ export type SlotBuffer = {
   /** Elements per slot. A positive integer. */
   readonly stride: number;
   /**
-   * The `world.entities` whose slots the rows belong to. Its `highWater` bounds a restore, and a restore from inside
+   * The `world.entities` whose slots the rows belong to. Its highest `highWater` so far bounds a restore, and a restore from inside
    * its reuse veto or a create listener throws.
    */
   readonly entities: WorldEntityAPI;
@@ -109,9 +109,10 @@ function checkSlotBuffer(buffer: SlotBuffer): void {
  * A {@link SlotBuffer} is copied and restored the same way, `stride` elements per slot. It belongs to no component, so
  * restoring it writes the differing cells and marks nothing.
  *
- * Restore covers the slots below the world's `entities.highWater`, taking the higher of its value at capture and its
- * value now. A slot at or above both held no entity at either time, so only an unguarded raw write could differ
- * there, and it is left as it is.
+ * Restore covers the slots below the highest `entities.highWater` the world has had. A rollback or `loadWorld` lowers
+ * `highWater` but not that bound, so what an entity wrote since a capture is put back even when its slot is now above
+ * the mark. Slots at or above the bound have never held an entity; only an unguarded raw write could differ there, and
+ * it is left as it is.
  *
  * Cells are restored by slot. The ring stores no entity generations, so it cannot tell that a slot was freed and
  * reused since the capture: the new occupant gets the old occupant's values. Restore before slots can be reused (for
@@ -122,8 +123,6 @@ export class SnapshotRing {
   readonly #instances: readonly DynamicComponentInstance[];
   /** Each owner's world: every instance's, then every buffer's. */
   readonly #hosts: readonly RestoreHost[];
-  /** Each owner's `highWater` at each capture: `[capture * owners + owner]`. */
-  readonly #bounds: Uint32Array;
   /** Per-instance "a restored cell differed" flags, reused by every {@link restore}. */
   readonly #dirty: Uint8Array;
   /** Per-instance "this slot differed" flags: a slot several columns differ in is marked once. */
@@ -191,7 +190,6 @@ export class SnapshotRing {
     this.#columns = columns;
     this.#instances = instances.slice();
     this.#hosts = hosts;
-    this.#bounds = new Uint32Array(depth * hosts.length);
     this.#dirty = new Uint8Array(instances.length);
     this.#slots = slots;
     this.#depth = depth;
@@ -215,14 +213,12 @@ export class SnapshotRing {
       const column = columns[i]!;
       column.copies[slot]!.set(column.source);
     }
-    const hosts = this.#hosts;
-    for (let i = 0; i < hosts.length; i++) this.#bounds[slot * hosts.length + i] = hosts[i]!.highWater;
     this.#next = slot + 1 === this.#depth ? 0 : slot + 1;
     if (this.#count < this.#depth) this.#count++;
   }
 
   /**
-   * Copy a stored capture back over the live columns, up to the high-water mark (see the class docs). Cells that
+   * Copy a stored capture back over the live columns, up to the highest high-water mark (see the class docs). Cells that
    * differ are written, their owners are marked changed and each affected component's revision is bumped once; cells
    * with the same bits are left untouched.
    * @param age - 1 is the most recent capture. Must be from 1 to {@link count}.
@@ -244,14 +240,14 @@ export class SnapshotRing {
     for (let i = 0; i < columns.length; i++) {
       const column = columns[i]!;
       const owner = column.owner;
-      const captured = this.#bounds[slot * hosts.length + owner]!;
-      const current = hosts[owner]!.highWater;
-      const cells = Math.min(column.source.length, (captured > current ? captured : current) * column.stride);
+      const cells = Math.min(column.source.length, hosts[owner]!.peakHighWater * column.stride);
       const flags = owner < instances.length ? this.#slots[owner]! : null;
       if (this.#restoreColumn(column, slot, cells, flags) && flags !== null) dirty[owner] = 1;
     }
     for (let i = 0; i < instances.length; i++) {
-      if (dirty[i] === 1) instances[i]![$_RAW_RESTORE_KEY](this.#slots[i]!);
+      if (dirty[i] !== 1) continue;
+      const flags = this.#slots[i]!;
+      instances[i]![$_RAW_RESTORE_KEY](flags, Math.min(flags.length, hosts[i]!.peakHighWater));
     }
   }
 
