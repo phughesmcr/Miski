@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-beta.6 — 2026-12-13
 
 - `SnapshotRing` keeps a fixed number of in-place copies of the dense numeric
   columns of a component subset. `capture` and `restore` allocate nothing
