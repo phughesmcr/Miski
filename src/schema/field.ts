@@ -82,6 +82,13 @@ export interface ObjectFieldOptions<T> {
    */
   clone?(value: T): T;
   /**
+   * Whether two values are the same, so a rollback or world load that puts back an equal value marks nothing dirty or
+   * changed. Without it the references are compared, so a field with `clone` or `decode` always counts as changed.
+   * Never called with `null`, nor for one reference against itself. It runs inside the restore, so it must not mutate
+   * the world; a throw counts as "different".
+   */
+  equals?(a: T, b: T): boolean;
+  /**
    * Encode a value for saving as a JSON-safe primitive. Never called with `null`. World serialization refuses to save
    * a component whose object field has no `encode` / `decode` pair.
    */
@@ -138,7 +145,7 @@ export interface FieldFactory {
   entity(): EntityField;
   /** A string field (slot-indexed JS array). */
   string(): StringField;
-  /** A by-reference JS value field (slot-indexed JS array), with optional create / clone hooks. */
+  /** A by-reference JS value field (slot-indexed JS array), with optional create / clone / equals hooks. */
   object<T = unknown>(options?: ObjectFieldOptions<T>): ObjectField<T>;
 }
 
@@ -175,7 +182,7 @@ function createEnumField<const L extends readonly string[]>(labels: L): EnumFiel
 }
 
 /** Optional object-field hooks, validated and copied onto the descriptor. None of them is hashed. */
-const OBJECT_FIELD_HOOKS = ["create", "clone", "encode", "decode"] as const;
+const OBJECT_FIELD_HOOKS = ["create", "clone", "equals", "encode", "decode"] as const;
 
 function createObjectField<T>(options?: ObjectFieldOptions<T>): ObjectField<T> {
   if (options !== undefined && (typeof options !== "object" || options === null)) {

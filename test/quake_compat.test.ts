@@ -6,10 +6,14 @@ import {
   asSlotIndex,
   Component,
   entityIndex,
+  loadWorld,
+  saveWorld,
   SnapshotRing,
   SpecError,
   World,
   WorldRollbackScope,
+  WorldSaveError,
+  WorldStateError,
 } from "../mod.ts";
 import { createWordBlock } from "../src/quake-compat/mod.ts";
 import { assert, assertEquals, assertThrows } from "./helpers.ts";
@@ -223,4 +227,76 @@ Deno.test("rollback does not zero the rows of the entities it gives back", async
   world.entities.destroy(entity);
   scope.restore();
   assertEquals(block.ints[block.index(2, 0)], 7, "restore is not a create");
+});
+
+Deno.test("a word block saved beside the world comes back with it", async () => {
+  const world = makeWorld();
+  await world.init();
+  const block = createWordBlock(world, { words: 4 });
+  const live = world.entities.createAt(asSlotIndex(1));
+  const freed = world.entities.createAt(asSlotIndex(2));
+  block.ints[block.index(1, 0)] = 1;
+  block.ints[block.index(2, 3)] = -7;
+  block.floats[block.index(2, 1)] = 1.5;
+  world.entities.destroy(freed);
+  const worldSave = saveWorld(world);
+  const blockSave = block.save();
+  const saved = block.ints.slice();
+
+  block.ints[block.index(1, 0)] = 9;
+  world.entities.createAt(asSlotIndex(5));
+  block.ints[block.index(5, 0)] = 9;
+  loadWorld(world, worldSave);
+  assertEquals(block.ints[block.index(1, 0)], 9, "loadWorld alone leaves the words of a live slot");
+  assertEquals(block.ints[block.index(5, 0)], 9, "and of a slot the save does not hold");
+
+  block.load(blockSave);
+  assert(world.entities.isActive(live), "the saved entity is back");
+  assertEquals(Array.from(block.ints), Array.from(saved), "every row matches the save, free slots included");
+
+  const unaligned = new Uint8Array(blockSave.length + 1);
+  unaligned.set(blockSave, 1);
+  block.ints.fill(3);
+  block.load(unaligned.subarray(1));
+  assertEquals(Array.from(block.ints), Array.from(saved), "a save at an odd byte offset loads");
+});
+
+Deno.test("WordBlock.load rejects a bad save and writes nothing", async () => {
+  const world = makeWorld();
+  await world.init();
+  const block = createWordBlock(world, { words: 4 });
+  world.entities.createAt(asSlotIndex(1));
+  const good = block.save();
+  block.ints.fill(3);
+  const patched = (offset: number, value: number) => {
+    const copy = good.slice();
+    new DataView(copy.buffer).setUint32(offset, value, true);
+    return copy;
+  };
+  assertThrows(() => block.load(new Uint8Array(4)), WorldSaveError, "Not a word block save");
+  assertThrows(() => block.load(patched(0, 1)), WorldSaveError, "Not a word block save");
+  assertThrows(() => block.load(patched(4, 2)), WorldSaveError, "another version");
+  assertThrows(() => block.load(patched(8, 5)), WorldSaveError, "words per row");
+  assertThrows(() => block.load(patched(12, 9)), WorldSaveError, "holds 8");
+  assertThrows(() => block.load(good.subarray(0, good.length - 4)), WorldSaveError, "truncated");
+  assert(block.ints.every((word) => word === 3), "no rejected load wrote a word");
+});
+
+Deno.test("a ring holding only a word block will not restore inside a create listener", async () => {
+  const world = makeWorld();
+  await world.init();
+  const block = createWordBlock(world, { words: 4 });
+  const ring = new SnapshotRing([], 1, [block.rows]);
+  ring.capture();
+  block.ints[0] = 5;
+  const remove = world.entities.onCreate(() => ring.restore());
+  assertThrows(() => world.entities.createAt(asSlotIndex(3)), WorldStateError, "must not change the world");
+  assertEquals(block.ints[0], 5, "nothing was restored");
+  remove();
+  world.entities.setReuseVeto(() => {
+    ring.restore();
+    return false;
+  });
+  assertThrows(() => world.entities.create(), WorldStateError, "must not change the world");
+  assertEquals(block.ints[0], 5, "nor from the reuse veto");
 });

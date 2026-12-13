@@ -114,15 +114,29 @@ function restoreDiffers(state: ComponentState, snap: ComponentStateSnapshot, ind
   }
   const sideColumns = state.sideColumns;
   for (let c = 0; c < sideColumns.length; c++) {
-    if (!Object.is(sideColumns[c]![slot], snap.sideRows[c]![index])) return true;
+    if (sideValueDiffers(state.sideFields[c]!, sideColumns[c]![slot], snap.sideRows[c]![index])) return true;
   }
   return false;
 }
 
+/** Compare one string / object cell with its captured value, through the object field's `equals` hook if it has one. */
+function sideValueDiffers(property: ComponentState["sideFields"][number], current: unknown, saved: unknown): boolean {
+  if (Object.is(current, saved)) return false;
+  if (property.kind !== "object" || current === null || saved === null) return true;
+  const equals = property.equals;
+  if (equals === undefined) return true;
+  try {
+    return equals(current, saved) !== true;
+  } catch {
+    // Marking runs while the world is half restored, so a hook must not abort it. Marking too much is safe.
+    return true;
+  }
+}
+
 /**
  * Mark the captured owners this restore changes: the slot no longer owns the component, or a value differs.
- * Must run before the current rows are retired or overwritten. A field with a `clone` hook always differs, because
- * restore installs the captured copy.
+ * Must run before the current rows are retired or overwritten. A field with a `clone` or `decode` hook holds another
+ * reference after restore, so it differs unless its `equals` hook says otherwise.
  */
 function markRestored(state: ComponentState, snap: ComponentStateSnapshot, markChanged: boolean): void {
   const { changed, dirty, ownerFlags } = state;

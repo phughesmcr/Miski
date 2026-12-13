@@ -1,4 +1,6 @@
+import { $_RESTORE_HOST_KEY } from "@/constants.ts";
 import { CapacityError } from "@/errors.ts";
+import type { RestoreHost } from "@/types/component.ts";
 import type { ArchetypeManager } from "@/archetype/archetype-manager.ts";
 import type { Component } from "@/component/component.ts";
 import type { ComponentManager } from "@/component/component-manager.ts";
@@ -225,7 +227,9 @@ function constructComponentAPI(host: WorldApiHost): WorldComponentAPI {
   };
 }
 
-function constructEntityAPI(host: WorldApiHost): WorldEntityAPI {
+function constructEntityAPI(
+  host: WorldApiHost,
+): WorldEntityAPI & { readonly [$_RESTORE_HOST_KEY]: RestoreHost } {
   return {
     capacity: host.entityManager.capacity,
     create: (bundle?: readonly ComponentBundleEntryInput[]) => {
@@ -298,6 +302,9 @@ function constructEntityAPI(host: WorldApiHost): WorldEntityAPI {
       return host.queryArchetypeExited(query);
     },
     toArray: (list: QueryEntityList) => host.copyEntityList(list),
+    // What a `SlotBuffer` in a `SnapshotRing` needs from the world; not part of the public type. Kept last: a computed
+    // key ahead of the others stops V8 shaping the literal in one step.
+    [$_RESTORE_HOST_KEY]: host.entityManager,
   };
 }
 

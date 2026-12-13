@@ -16,13 +16,17 @@
   Cells are compared bit for bit: two NaN payloads differ, as `-0` and `0` do.
   It now covers only the slots below `entities.highWater`, taking the higher of
   its value at capture and at restore. A raw write to a slot that no entity
-  held at either time is no longer reverted. A ring that tracks components
-  throws `WorldStateError` inside the reuse veto or a create listener.
+  held at either time is no longer reverted. Inside the reuse veto or a create
+  listener it throws `WorldStateError`.
 - `SnapshotRing` takes an optional third argument, `buffers`: caller-owned
   `SlotBuffer`s (`{ data, stride, entities }`, slot `s` holding
   `[s * stride, (s + 1) * stride)`) copied and restored beside the components,
   with the same `highWater` bound. They mark nothing. A ring may hold buffers
-  alone. Use it for per-entity data that is not a component.
+  alone. Use it for per-entity data that is not a component. `entities` is the
+  world's `world.entities`.
+- **Breaking (types):** `WorldEntityAPI` has a new required member,
+  `onCreate`. Only code that implements the interface itself, such as a test
+  double, needs to add it.
 - `world.entities.onCreate(slot => ...)` runs for every newly created entity,
   by any route, before components are added, and returns a function that
   removes the listener. Rollback and `loadWorld` restore entities, so they do
@@ -74,13 +78,16 @@
   `world.components.collectDirty(component, shadow, out)` writes the owning
   entities whose dense numeric cells differ from a caller-owned shadow (one
   typed array per column, same lengths) into `out`, in slot order, and
-  allocates nothing. A flat row-major block uses
+  allocates nothing. Float columns are compared by their bits against a shadow
+  of the same type. A flat row-major block uses
   `collectDirtyCells(current, shadow, stride, slotCount, out)`, which writes
   differing slots, comparing the bits of float views so integers stored in them
   are told apart. Neither copies the shadow; copy it after sending. Rollback and
   `loadWorld` set the sticky bit of every owner they give back or whose values
   they rewrite, capped and string / object fields included, and drop the bit of
-  a slot that loses the component. `collectDirty` is bounded by `highWater`.
+  a slot that loses the component. An object field that restore gives a new
+  reference (`clone` or `decode`) counts as rewritten unless its optional
+  `equals(a, b)` hook returns `true`. `collectDirty` is bounded by `highWater`.
   The default is off, so worlds that never read the bits allocate no dirty-slot
   storage. The bits are not part of a save.
 - **Behaviour change:** a rollback adds every owner it gives back or rewrites to
@@ -96,7 +103,9 @@
   a `SharedArrayBuffer` from `SharedPartitionedBuffer` (its own buffer, not
   `world.sharedMemory`) when the world has `sharedStorage`, or as `shared` says,
   and throws `SpecError` when `SharedArrayBuffer` is missing. Pass `block.rows`
-  to `SnapshotRing` to capture it. Core does not import this module. A reuse
+  to `SnapshotRing` to capture it. `saveWorld` does not carry the block:
+  `block.save()` returns its rows and `block.load(bytes)` puts them back beside
+  `loadWorld`. Core does not import this module. A reuse
   delay is `entities.setReuseVeto`.
 
 ## 1.0.0-beta.5 — 2026-11-22

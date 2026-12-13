@@ -211,7 +211,10 @@ row-major buffer (`slot * words + ofs`) with int and float views of the same
 bytes. Vec3s are three adjacent words. Creating an entity zeroes its slot's
 row; destroying one does not. The block is shared when the world is, unless
 `shared` says otherwise. `diffInto` compares a shadow, free slots included,
-and `SnapshotRing` captures `block.rows`. Core does not import it.
+and `SnapshotRing` captures `block.rows`. The block takes part in saving
+through its own pair: `block.save()` beside `saveWorld`, `block.load(bytes)`
+beside `loadWorld`. A load without it leaves the old words in place. Core does
+not import it.
 
 Await `init()` or `onReady()` before running systems. `onReady()` also waits
 for pending async init hooks of systems registered later. Lifecycle hooks may
@@ -328,7 +331,8 @@ encoded values, and string / object columns are capacity-length JS arrays
 indexed by slot, as numeric ones are. Removing the component or destroying its
 owner resets string and object cells, so the world stops holding the object.
 Object fields store references: without a `clone` hook, rollback and
-checkpoints restore the same object, but changes made inside it stay. Give
+checkpoints restore the same object, but changes made inside it stay. Give an
+`equals` hook beside `clone` so that restoring an equal value marks nothing. Give
 `encode` / `decode` hooks (to and from `string | number | null`) to make an
 object field saveable.
 
@@ -441,7 +445,8 @@ const count = world.components.collectDirty(Position, shadow, out);
 ```
 
 `collectDirty` allocates nothing and does not read the sticky bits, so it works
-with `dirtySlots` off. A flat row-major word block (`slot * words + ofs`) calls
+with `dirtySlots` off. A float column with a shadow of the same type is compared
+bit for bit, so two NaN payloads differ. A flat row-major word block (`slot * words + ofs`) calls
 `collectDirtyCells(current, shadow, words, slotCount, out)`, which writes the
 differing slots. `createWordBlock(...).diffInto(shadow, out)` does that for
 `[0, world.entities.highWater)`. Copy the shadow after sending. Pass
@@ -449,9 +454,11 @@ differing slots. `createWordBlock(...).diffInto(shadow, out)` does that for
 
 Rollback and `loadWorld` set the sticky bit of every owner they give back or
 whose values they rewrite, including capped components and string / object
-fields, and drop the bit of a slot that loses the component. Fields with a
-`clone` hook always count as rewritten. `collectDirty` reads the cells, so it
-sees a restore with or without the bit. The default is off and allocates
+fields, and drop the bit of a slot that loses the component. A numeric cell
+that did not change is not marked. A `field.object()` with a `clone` or `decode`
+hook gets another reference on restore, so it counts as rewritten unless its
+`equals(a, b)` hook says the two are the same. `collectDirty` reads the cells,
+so it sees a restore with or without the bit. The default is off and allocates
 nothing. The bits are not part of a save.
 
 ### :ghost: Entities

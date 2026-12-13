@@ -90,6 +90,8 @@ const FIXED_ARITY_FRAME_BUDGET_BYTES_PER_ITER = 8;
 // Building a World allocates its managers, storage proxies and buffer partitions: measured about 101 KiB (heap plus
 // ArrayBuffers) for the mixed components at capacity 256.
 const WORLD_CONSTRUCTOR_BUDGET_BYTES_PER_ITER = 120_000;
+// A 32-slot, 8-word block is 1 KiB of words plus its views, object and create-listener list: measured about 2.3 KiB.
+const WORD_BLOCK_CREATE_BUDGET_BYTES_PER_ITER = 4_096;
 const PROJECTILE_SPAWN_DESPAWN_BUDGET_BYTES_PER_ITER = 3_200;
 const GET_ENTITY_DATA_BUDGET_BYTES_PER_ITER = 80;
 // Six-field getData result object (numeric + bool + enum + entity + string + object).
@@ -842,7 +844,7 @@ const scenarios: Scenario[] = [
     name: "word block create",
     iterations: 250,
     warmupIterations: 2_000,
-    maxSteadyStateBeforeGcBytesPerIter: WORLD_CONSTRUCTOR_BUDGET_BYTES_PER_ITER,
+    maxSteadyStateBeforeGcBytesPerIter: WORD_BLOCK_CREATE_BUDGET_BYTES_PER_ITER,
     fn: () => {
       const block = createWordBlock(wordWorld, { words: 8, vec3Fields: [1] });
       // Each block registers a create listener; drop it so the list does not grow.
