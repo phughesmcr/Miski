@@ -32,7 +32,7 @@ import {
   type SparseColumn,
 } from "./component-state.ts";
 import { prepareEntityStorageData, writeEntityStorageData, writeEntityStorageRow } from "./component-storage-write.ts";
-import { dirtyColumnsDiffer } from "./dirty-compare.ts";
+import { type ColumnCompare, dirtyColumnsDiffer, prepareColumnCompare, releaseColumnCompare } from "./dirty-compare.ts";
 import { decodeFieldValue, encodeFieldValue, sideDefault } from "./field-codec.ts";
 
 export type { ComponentManagerSnapshot };
@@ -102,6 +102,8 @@ export class ComponentManager {
   #host: { readonly highWater: number };
   /** Packs a live slot into the entity handle {@link collectDirty} writes. */
   readonly #packSlot: PackSlot;
+  /** Scratch for {@link collectDirty}, allocated on first use. */
+  #compare: ColumnCompare | undefined;
   /** Tracking callbacks used by rollback restore (allocated once). */
   readonly #snapshotHooks: ComponentSnapshotRestoreHooks = {
     ownerFlags: (state) => this.#ownerFlags(state),
@@ -734,12 +736,19 @@ export class ComponentManager {
     const room = out.length;
     const pack = this.#packSlot;
     const end = this.#host.highWater;
-    for (let slot = 0; slot < end; slot++) {
-      if (flags[slot] !== 1 || !dirtyColumnsDiffer(columns, shadow, slot)) continue;
-      if (written === room) {
-        throw new ArgumentError(`collectDirty out length ${room} cannot hold every dirty slot`);
+    const compare = this.#compare ??= { cells: [], copies: [], widths: [] };
+    const count = columns.length;
+    prepareColumnCompare(compare, columns as readonly ArrayLike<number>[], shadow);
+    try {
+      for (let slot = 0; slot < end; slot++) {
+        if (flags[slot] !== 1 || !dirtyColumnsDiffer(compare, count, slot)) continue;
+        if (written === room) {
+          throw new ArgumentError(`collectDirty out length ${room} cannot hold every dirty slot`);
+        }
+        out[written++] = pack(slot);
       }
-      out[written++] = pack(slot);
+    } finally {
+      releaseColumnCompare(compare);
     }
     return written;
   }

@@ -308,3 +308,102 @@ Deno.test("collectDirtyCells compares the bits of float views", () => {
     new Int32Array(words)[1] = -1;
   }
 });
+
+Deno.test("a no-op rollback or load marks nothing when object fields have equals", async () => {
+  type Box = { v: number };
+  const boxed = new Component({
+    name: "equalBox",
+    schema: {
+      n: Float32Array,
+      box: field.object<Box>({
+        create: () => ({ v: 1 }),
+        clone: (box) => ({ ...box }),
+        equals: (a, b) => a.v === b.v,
+        encode: (box) => box.v,
+        decode: (v) => ({ v: Number(v) }),
+      }),
+    },
+  });
+  const world = new World({ capacity: 16, components: [boxed], dirtySlots: true });
+  await world.init();
+  const instance = world.components.getInstanceOrThrow(boxed);
+  const first = world.entities.createOrThrow();
+  const second = world.entities.createOrThrow();
+  world.components.add(boxed, first, { n: 1 });
+  world.components.add(boxed, second, { n: 2 });
+  world.refresh();
+  instance.clearDirty(first);
+  instance.clearDirty(second);
+  const marks = () => [
+    Array.from(world.components.getChanged(boxed)).length,
+    Array.from(world.components.getDirty(boxed)).length,
+  ];
+  assertEquals(marks(), [0, 0], "the starting point is clean");
+
+  const save = saveWorld(world);
+  new WorldRollbackScope(world).restore();
+  assertEquals(marks(), [0, 0], "a rollback that changed nothing marks nothing");
+  loadWorld(world, save);
+  assertEquals(Array.from(world.components.getDirty(boxed)), [], "nor does loading the same state");
+
+  const scope = new WorldRollbackScope(world);
+  (world.components.getDataOrThrow(boxed, second) as { box: Box }).box.v = 9;
+  scope.restore();
+  assertEquals(Array.from(world.components.getDirty(boxed)), [second], "a change inside the object is marked");
+});
+
+Deno.test("an object field without equals, or with a throwing one, counts as rewritten", async () => {
+  const cloned = new Component({
+    name: "noEquals",
+    schema: { box: field.object<{ v: number }>({ create: () => ({ v: 1 }), clone: (box) => ({ ...box }) }) },
+  });
+  const throwing = new Component({
+    name: "throwingEquals",
+    schema: {
+      box: field.object<{ v: number }>({
+        create: () => ({ v: 1 }),
+        clone: (box) => ({ ...box }),
+        equals: () => {
+          throw new Error("equals");
+        },
+      }),
+    },
+  });
+  const world = new World({ capacity: 16, components: [cloned, throwing], dirtySlots: true });
+  await world.init();
+  const entity = world.entities.createOrThrow();
+  world.components.add(cloned, entity);
+  world.components.add(throwing, entity);
+  world.refresh();
+  world.components.getInstanceOrThrow(cloned).clearDirty(entity);
+  world.components.getInstanceOrThrow(throwing).clearDirty(entity);
+  new WorldRollbackScope(world).restore();
+  assertEquals(Array.from(world.components.getDirty(cloned)), [entity], "a clone is another reference");
+  assertEquals(Array.from(world.components.getDirty(throwing)), [entity], "the throw does not abort the restore");
+  assert(world.entities.isActive(entity), "the world is whole");
+});
+
+Deno.test("collectDirty tells two NaN payloads apart", async () => {
+  const floats = new Component({ name: "nanColumns", schema: { f: Float32Array, d: Float64Array } });
+  const world = new World({ capacity: 8, components: [floats] });
+  await world.init();
+  const entity = world.entities.createOrThrow();
+  world.components.add(floats, entity, {});
+  const { f, d } = world.components.getInstanceOrThrow(floats).storage!.partitions;
+  const fBits = new Int32Array(f.buffer, f.byteOffset, f.length);
+  const dBits = new Int32Array(d.buffer, d.byteOffset, d.length * 2);
+  const slot = entityIndex(entity);
+  fBits[slot] = -1;
+  dBits[slot * 2] = -1;
+  dBits[slot * 2 + 1] = -1;
+  const shadow = [new Float32Array(f.length), new Float64Array(d.length)] as const;
+  new Int32Array(shadow[0].buffer).set(fBits);
+  new Int32Array(shadow[1].buffer).set(dBits);
+  const out = new Uint32Array(8);
+  assertEquals(world.components.collectDirty(floats, shadow, out), 0, "a copied shadow matches");
+  fBits[slot] = -2;
+  assertEquals(world.components.collectDirty(floats, shadow, out), 1, "a new Float32 payload is a change");
+  fBits[slot] = -1;
+  dBits[slot * 2] = -2;
+  assertEquals(world.components.collectDirty(floats, shadow, out), 1, "a new Float64 payload is a change");
+});

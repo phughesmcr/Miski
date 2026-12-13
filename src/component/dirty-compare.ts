@@ -24,17 +24,54 @@ function bitsOf(cells: Float32Array | Float64Array): ArrayLike<number> {
   return bits;
 }
 
+/** The element arrays {@link dirtyColumnsDiffer} reads, one entry per column. Reused between calls. */
+export type ColumnCompare = {
+  readonly cells: ArrayLike<number>[];
+  readonly copies: ArrayLike<number>[];
+  /** Elements per slot: 2 for a `Float64Array` compared by its bits, else 1. */
+  readonly widths: number[];
+};
+
+const NO_CELLS: ArrayLike<number> = Object.freeze([]);
+
 /**
- * `true` when any column's cell at `slot` differs from the matching shadow cell.
- * Comparison is `Object.is`, so NaN matches NaN and `-0` does not match `0`.
+ * Point `compare` at each column and its shadow. A float column whose shadow is the same typed array type is compared
+ * through integer views, so two NaN payloads differ.
  */
-export function dirtyColumnsDiffer(
+export function prepareColumnCompare(
+  compare: ColumnCompare,
   columns: readonly ArrayLike<number>[],
   shadow: readonly ArrayLike<number>[],
-  slot: number,
-): boolean {
+): void {
   for (let c = 0; c < columns.length; c++) {
-    if (!Object.is(columns[c]![slot], shadow[c]![slot])) return true;
+    const column = columns[c]!;
+    const copy = shadow[c]!;
+    let width = floatWidth(column);
+    if (width !== 0 && Object.getPrototypeOf(column) === Object.getPrototypeOf(copy)) {
+      compare.cells[c] = bitsOf(column as Float32Array);
+      compare.copies[c] = bitsOf(copy as Float32Array);
+    } else {
+      width = 1;
+      compare.cells[c] = column;
+      compare.copies[c] = copy;
+    }
+    compare.widths[c] = width;
+  }
+}
+
+/** Drop the references `prepareColumnCompare` took, so a caller's shadow is not retained. */
+export function releaseColumnCompare(compare: ColumnCompare): void {
+  for (let c = 0; c < compare.cells.length; c++) compare.cells[c] = compare.copies[c] = NO_CELLS;
+}
+
+/** `true` when any of the first `count` prepared columns differs from its shadow at `slot`. */
+export function dirtyColumnsDiffer(compare: ColumnCompare, count: number, slot: number): boolean {
+  const { cells, copies, widths } = compare;
+  for (let c = 0; c < count; c++) {
+    const width = widths[c]!;
+    const base = slot * width;
+    if (!Object.is(cells[c]![base], copies[c]![base])) return true;
+    if (width === 2 && !Object.is(cells[c]![base + 1], copies[c]![base + 1])) return true;
   }
   return false;
 }

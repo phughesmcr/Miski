@@ -74,13 +74,16 @@
   `world.components.collectDirty(component, shadow, out)` writes the owning
   entities whose dense numeric cells differ from a caller-owned shadow (one
   typed array per column, same lengths) into `out`, in slot order, and
-  allocates nothing. A flat row-major block uses
+  allocates nothing. Float columns are compared by their bits against a shadow
+  of the same type. A flat row-major block uses
   `collectDirtyCells(current, shadow, stride, slotCount, out)`, which writes
   differing slots, comparing the bits of float views so integers stored in them
   are told apart. Neither copies the shadow; copy it after sending. Rollback and
   `loadWorld` set the sticky bit of every owner they give back or whose values
   they rewrite, capped and string / object fields included, and drop the bit of
-  a slot that loses the component. `collectDirty` is bounded by `highWater`.
+  a slot that loses the component. An object field that restore gives a new
+  reference (`clone` or `decode`) counts as rewritten unless its optional
+  `equals(a, b)` hook returns `true`. `collectDirty` is bounded by `highWater`.
   The default is off, so worlds that never read the bits allocate no dirty-slot
   storage. The bits are not part of a save.
 - **Behaviour change:** a rollback adds every owner it gives back or rewrites to

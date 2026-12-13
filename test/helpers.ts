@@ -133,7 +133,11 @@ export function markRolledBack(
       if (current !== undefined && subject.components.has(component, current)) {
         const now: Record<string, unknown> = subject.components.getDataOrThrow(component, current);
         const captured: Record<string, unknown> = control.components.getDataOrThrow(component, entity);
-        if (Object.keys(captured).every((key) => Object.is(now[key], captured[key]))) continue;
+        const schema = component.schema as Record<string, { equals?: (a: unknown, b: unknown) => boolean }>;
+        const same = (key: string) =>
+          Object.is(now[key], captured[key]) ||
+          (now[key] !== null && captured[key] !== null && schema[key]?.equals?.(now[key], captured[key]) === true);
+        if (Object.keys(captured).every(same)) continue;
       }
       instance.markChanged(entity);
       slots.add(entityIndex(entity));
