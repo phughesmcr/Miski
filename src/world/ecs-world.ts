@@ -74,6 +74,8 @@ export type EcsWorldConfig<
     readonly capacity: number;
     /** Relations by name; each becomes a {@link Relation} on {@link EcsWorld.relations}. */
     readonly relations?: R;
+    /** Back numeric columns with one SharedArrayBuffer; forwarded to {@link WorldSpec.sharedStorage}. */
+    readonly sharedStorage?: boolean;
     /** Passed to the {@link World}: slots in `[0, reservedSlots)` are only issued by `createAt`. Default 0. */
     readonly reservedSlots?: number;
     /** Passed to the {@link World}: how `create` picks a free slot. Default `next-fit`. */
@@ -199,10 +201,11 @@ export class EcsWorld<
       }
     }
     Object.freeze(this.relations);
+    // Only present keys are validated, so absent options stay absent.
     this.world = new World({
       capacity: config.capacity,
       components: componentList,
-      // Only present keys are validated, so absent options stay absent.
+      ...(config.sharedStorage !== undefined ? { sharedStorage: config.sharedStorage } : {}),
       ...(config.reservedSlots !== undefined ? { reservedSlots: config.reservedSlots } : {}),
       ...(config.slotPolicy !== undefined ? { slotPolicy: config.slotPolicy } : {}),
       ...(config.dirtySlots !== undefined ? { dirtySlots: config.dirtySlots } : {}),

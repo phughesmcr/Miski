@@ -14,6 +14,7 @@ import {
   Query,
   Relation,
   saveWorld,
+  SnapshotRing,
   World,
 } from "../mod.ts";
 import type { ComponentInstance, Entity, PendingEntity } from "../mod.ts";
@@ -428,6 +429,19 @@ const positionReadOut = { x: 0, y: 0 };
 const transitionVelocityData = { x: 1, y: -1 };
 const mutationEntity = mixed.entities[128]!;
 const mutationSlot = entityIndex(mutationEntity);
+const ringColumn = new Component({ name: "gcRingColumn", schema: { x: Float32Array, y: Float32Array } });
+const ringWorld = new World({ capacity: 32, components: [ringColumn] });
+await ringWorld.init();
+const ringEntity = ringWorld.entities.createOrThrow();
+ringWorld.components.add(ringColumn, ringEntity, { x: 1, y: 2 });
+const ringInstance = ringWorld.components.getInstanceOrThrow(ringColumn);
+const ringStorage = ringInstance.storage;
+if (ringStorage === null) throw new Error("GC benchmark expected ring column storage");
+const ringX = ringStorage.partitions.x;
+const ringSlot = entityIndex(ringEntity);
+const ring = new SnapshotRing([ringInstance], 4);
+ring.capture();
+let ringTick = 0;
 const dirtyColumn = new Component({ name: "gcDirtyColumn", schema: { x: Float32Array } });
 const dirtyWorld = new World({ capacity: 16, components: [dirtyColumn], dirtySlots: true });
 await dirtyWorld.init();
@@ -793,6 +807,10 @@ const scenarios: Scenario[] = [
   {
     name: "create(bundle)/destroy with reservedSlots",
     iterations: 20_000,
+    // Bundle create with reserved slots keeps tiering up past the default warmup on CI; a recompile in a measured
+    // round adds about 20-45 KiB, so warm up longer across collections.
+    warmupIterations: 40_000,
+    warmupCollections: 4,
     maxSteadyStateBeforeGcBytesPerIter: ZERO_ALLOC_BUDGET_BYTES_PER_ITER,
     fn: () => {
       const entity = slotReserved.world.entities.createOrThrow(slotReserved.bundle);
@@ -883,6 +901,11 @@ const scenarios: Scenario[] = [
     maxSteadyStateBeforeGcBytesPerIter: ZERO_ALLOC_BUDGET_BYTES_PER_ITER,
     fn: spawnProjectileBatchWithInstantiateMany,
   },
+  budgeted("snapshot ring capture and restore", 50_000, () => {
+    ringX[ringSlot] = ringTick++;
+    ring.capture();
+    ring.restore(1);
+  }),
   budgeted("direct typed-array component writes", 250_000, () => {
     positionStorage.partitions.x[mutationSlot] = (positionStorage.partitions.x[mutationSlot] ?? 0) + 1;
     positionStorage.partitions.y[mutationSlot] = (positionStorage.partitions.y[mutationSlot] ?? 0) - 1;

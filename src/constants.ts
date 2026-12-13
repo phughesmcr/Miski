@@ -59,6 +59,13 @@ export const $_SYSTEM_DESTROY_KEY: unique symbol = Symbol(`$_SYSTEM_DESTROY_KEY_
 
 /**
  * @internal
+ * The symbol of a component instance's raw-restore tracker: engine code that writes columns directly (`SnapshotRing`)
+ * calls it to bump the instance's revision and mark owner slots changed.
+ */
+export const $_RAW_RESTORE_KEY: unique symbol = Symbol(`$_RAW_RESTORE_KEY_${randomString()}`);
+
+/**
+ * @internal
  * The list of invalid names
  */
 export const INVALID_NAMES: string[] = [

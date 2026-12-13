@@ -1,4 +1,5 @@
 import { VERSION } from "@/constants.ts";
+import { type BufferLayout, SharedPartitionedBuffer } from "@phughesmcr/partitionedbuffer";
 import { ArchetypeManager, type ArchetypeManagerSnapshot } from "@/archetype/archetype-manager.ts";
 import { ComponentManager, type ComponentManagerSnapshot } from "@/component/component-manager.ts";
 import { EntityManager, type EntityManagerState } from "@/entity/entity-manager.ts";
@@ -40,7 +41,13 @@ import { captureRollbackState, commitRollbackState, restoreRollbackState } from 
 import { type WorldSaveHost, worldSaveHost } from "@/serialization/host.ts";
 import { constructWorldAPIs } from "./world-api-facade.ts";
 import { noop } from "@/utils.ts";
-import { assertWorldState, describeDirtySlotsError, describeSlotOptionsError, isValidWorldSpec } from "./utils.ts";
+import {
+  assertWorldState,
+  describeDirtySlotsError,
+  describeSharedStorageError,
+  describeSlotOptionsError,
+  isValidWorldSpec,
+} from "./utils.ts";
 import { WorldMutations } from "./world-mutations.ts";
 import { PrefabSpawner } from "@/prefab/prefab-spawner.ts";
 
@@ -317,6 +324,13 @@ export class World {
    * @throws {SpecError} - If the provided spec object is invalid
    */
   constructor(spec: WorldSpec) {
+    const sharedError = describeSharedStorageError(spec);
+    if (sharedError !== null) throw new SpecError(`Invalid WorldSpec: ${sharedError}`);
+    if (spec.sharedStorage === true && !SharedPartitionedBuffer.isSupported()) {
+      throw new SpecError(
+        "Invalid WorldSpec: sharedStorage requires SharedArrayBuffer (a cross-origin isolated page)",
+      );
+    }
     const slotError = describeSlotOptionsError(spec);
     if (slotError !== null) throw new SpecError(`Invalid WorldSpec: ${slotError}`);
     const dirtyError = describeDirtySlotsError(spec);
@@ -340,6 +354,7 @@ export class World {
       () => ++this.#revision,
       packSlot,
       (entity) => this.#entityManager.isActive(entity),
+      spec.sharedStorage === true,
       spec.dirtySlots === true,
     );
 
@@ -457,6 +472,16 @@ export class World {
     this.components = APIs.components;
     this.entities = APIs.entities;
     this.systems = APIs.systems;
+  }
+
+  /**
+   * Shared column memory and the layout for `createPartitionViews`, or `null` when columns use a normal ArrayBuffer.
+   * Only column values are shared: slot occupancy and generations are not, so a worker cannot tell which slots are
+   * live, and a capped component's rows (`createPartitionViews(..., { includeSparse: true })`) cannot be matched to
+   * slots off-thread. Typed-array writes are not atomic.
+   */
+  get sharedMemory(): { buffer: SharedArrayBuffer; layout: BufferLayout } | null {
+    return this.#componentManager.sharedMemory();
   }
 
   /** The World's current state */

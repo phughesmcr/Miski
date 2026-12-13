@@ -1,4 +1,9 @@
-import { getPartitionByteSize, Partition, type PartitionedBuffer } from "@phughesmcr/partitionedbuffer";
+import {
+  getPartitionByteSize,
+  Partition,
+  type PartitionedBuffer,
+  type SharedPartitionedBuffer,
+} from "@phughesmcr/partitionedbuffer";
 
 import { $_PARTITION_KEY } from "@/constants.ts";
 import { type Entity, entityIndex, type PackSlot } from "@/entity/entity.ts";
@@ -106,6 +111,8 @@ export type ComponentStateLinks = {
   readonly markSlotChanged: (slot: number) => void;
   /** Current revision of the component. */
   readonly getRevision: () => number;
+  /** Track a raw restore: a slot from 0 marks an owner changed (non-owners ignored); -1 bumps the revision. */
+  readonly trackRestore: (slot: number) => void;
 };
 
 /**
@@ -182,7 +189,7 @@ export function createComponentState(
   component: DynamicComponent,
   id: number,
   capacity: number,
-  buffer: PartitionedBuffer,
+  buffer: PartitionedBuffer | SharedPartitionedBuffer,
   links: ComponentStateLinks,
   trackDirty = false,
 ): ComponentState {
@@ -266,6 +273,7 @@ export function createComponentState(
     capacity,
     type: component,
     getRevision: links.getRevision,
+    trackRestore: links.trackRestore,
     decode,
     isDirty: (entity: Entity) => {
       if (!trackDirty) throw new WorldStateError(DIRTY_SLOTS_DISABLED);

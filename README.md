@@ -201,7 +201,12 @@ world.frame(() => { /* … */ }); // refresh always runs after the callback
 ```
 
 Capacity must be between **8** and **65536**. Cozy studio or full stadium —
-your call.
+your call. `sharedStorage: true` keeps numeric columns in one
+`SharedArrayBuffer` (the `world.sharedMemory` getter); the default buffer is
+not shared, and `PartitionedBuffer` cannot be one because it extends
+`ArrayBuffer`. Only column values are shared: which slots are live, their
+generations and a capped component's slot-to-row map stay on the creating
+thread.
 
 Await `init()` or `onReady()` before running systems. `onReady()` also waits
 for pending async init hooks of systems registered later. Lifecycle hooks may
@@ -393,6 +398,17 @@ call except `getInstance` and `isRegistered`.
 Attaching a data component marks it changed, with or without a payload. Tags
 skip changed tracking. Need retained IDs outside the hot path? Copy them
 with `Array.from(world.components.getChanged(C))`.
+
+`SnapshotRing` keeps N copies of the dense numeric columns of a subset of
+components and copies them in place. Each listed component's columns are
+copied whole, at world capacity, so a ring holds `depth * capacity` cells per
+column. `capture()` stores the current cells; `restore(1)` puts the latest
+capture back, and a higher age walks the ring. Restore bumps the revision of
+each component whose cells differed and marks the differing owners changed,
+so `queryRevision` and `getChanged` see it. It does not restore ownership,
+archetypes, or string / object columns, and it allocates only when it is
+constructed. Cells are restored by slot without generations: an entity that
+reuses a slot after the capture receives the old occupant's values.
 
 `dirtySlots: true` adds a sticky bit that `refresh` does not empty. `set`,
 `setData`, the proxy and `markChanged` set `isDirty`; `clearDirty` empties one

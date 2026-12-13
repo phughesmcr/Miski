@@ -164,6 +164,8 @@ export type ComponentInstanceSpec<
   clearDirty(entity?: Entity): void;
   /** Optional revision provider */
   getRevision?: () => number;
+  /** Optional raw-restore tracker: a slot from 0 marks an owner changed (non-owners ignored); -1 bumps the revision */
+  trackRestore?: (slot: number) => void;
   /** Decode one raw cell for guarded reads; omitted when every column is numeric */
   decode?: (key: string, raw: unknown) => unknown;
   /** Shared per-column writers used by `set` and the proxy; `null` for tag components */
