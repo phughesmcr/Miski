@@ -10,16 +10,26 @@
  * entity leaves its row alone, so the engine decides which fields a freed edict keeps. A reuse delay is
  * `entities.setReuseVeto`. This module has no clock.
  *
- * The block is not part of world rollback or a world save. Pass {@link WordBlock.rows} to `SnapshotRing` to
- * capture and restore it. A restore writes the differing words and marks no component, and
- * {@link WordBlock.diffInto} sees what it wrote.
+ * `saveWorld` and `loadWorld` do not carry the block: a load leaves its words as they were. Keep
+ * {@link WordBlock.save} beside the world save and call {@link WordBlock.load} beside the load.
+ *
+ * World rollback does not restore the words either. Pass {@link WordBlock.rows} to `SnapshotRing` to capture and
+ * restore them. A restore writes the differing words and marks no component, and {@link WordBlock.diffInto} sees
+ * what it wrote.
  */
 
 import type { SlotBuffer } from "@/checkpoint/snapshot-ring.ts";
 import { collectDirtyCells } from "@/component/dirty-compare.ts";
 import { ArgumentError, SpecError } from "@/errors.ts";
+import { WorldSaveError } from "@/serialization/format.ts";
 import { World } from "@/world/world.ts";
 import { SharedPartitionedBuffer } from "@phughesmcr/partitionedbuffer";
+
+/** "MQWB" read as a little-endian u32. */
+const BLOCK_MAGIC = 0x4257514d;
+const BLOCK_VERSION = 1;
+/** Magic, version, words per row and row count, each a little-endian u32. */
+const BLOCK_HEADER_BYTES = 16;
 
 /** Options for {@link createWordBlock}. */
 export type WordBlockOptions = {
@@ -143,6 +153,55 @@ export class WordBlock {
     }
     const start = slot * this.words;
     this.ints.fill(0, start, start + this.words);
+  }
+
+  /**
+   * The rows below `world.entities.highWater`, free slots included, as little-endian bytes. Take it together with
+   * `saveWorld`, with no entity created in between. Allocates the returned array.
+   */
+  save(): Uint8Array {
+    const rows = this.rows.entities.highWater;
+    const cells = rows * this.words;
+    const bytes = new Uint8Array(BLOCK_HEADER_BYTES + cells * 4);
+    const view = new DataView(bytes.buffer);
+    view.setUint32(0, BLOCK_MAGIC, true);
+    view.setUint32(4, BLOCK_VERSION, true);
+    view.setUint32(8, this.words, true);
+    view.setUint32(12, rows, true);
+    const ints = this.ints;
+    for (let i = 0; i < cells; i++) view.setInt32(BLOCK_HEADER_BYTES + i * 4, ints[i]!, true);
+    return bytes;
+  }
+
+  /**
+   * Replace every word with what {@link save} returned: the saved rows, then zero for the slots above them. Call it
+   * together with `loadWorld` of the world saved at the same time. Nothing is written when it throws.
+   * @throws {WorldSaveError} If `bytes` is not a block save, is truncated, has another row width, or holds more rows
+   * than this world's capacity
+   */
+  load(bytes: Uint8Array): void {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength < BLOCK_HEADER_BYTES) {
+      throw new WorldSaveError("Not a word block save.");
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (view.getUint32(0, true) !== BLOCK_MAGIC || view.getUint32(4, true) !== BLOCK_VERSION) {
+      throw new WorldSaveError("Not a word block save, or one of another version.");
+    }
+    const words = view.getUint32(8, true);
+    if (words !== this.words) {
+      throw new WorldSaveError(`Word block save has ${words} words per row, this block has ${this.words}.`);
+    }
+    const rows = view.getUint32(12, true);
+    if (rows > this.capacity) {
+      throw new WorldSaveError(`Word block save has ${rows} rows, this world holds ${this.capacity}.`);
+    }
+    const cells = rows * words;
+    if (bytes.byteLength !== BLOCK_HEADER_BYTES + cells * 4) {
+      throw new WorldSaveError("Word block save is truncated or has trailing bytes.");
+    }
+    const ints = this.ints;
+    for (let i = 0; i < cells; i++) ints[i] = view.getInt32(BLOCK_HEADER_BYTES + i * 4, true);
+    ints.fill(0, cells);
   }
 
   /**
