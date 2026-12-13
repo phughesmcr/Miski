@@ -8,7 +8,7 @@ import {
 import { $_PARTITION_KEY } from "@/constants.ts";
 import type { Entity, PackSlot } from "@/entity/entity.ts";
 import { isFieldDescriptor } from "@/schema/field.ts";
-import type { DynamicComponent, DynamicComponentInstance } from "@/types/component.ts";
+import type { DynamicComponent, DynamicComponentInstance, RestoreHost } from "@/types/component.ts";
 import type { ComponentStorage, SchemaOrNull, TypedArray, TypedArrayConstructor } from "@/types/partitions.ts";
 import { ComponentInstance } from "./component-instance.ts";
 import {
@@ -102,8 +102,10 @@ export type ComponentStateLinks = {
   readonly markSlotChanged: (slot: number) => void;
   /** Current revision of the component. */
   readonly getRevision: () => number;
-  /** Track a raw restore: a slot from 0 marks an owner changed (non-owners ignored); -1 bumps the revision. */
-  readonly trackRestore: (slot: number) => void;
+  /** Track a raw restore: mark the flagged owner slots changed, clear the flags and bump the revision once. */
+  readonly trackRestore: (slots: Uint8Array) => void;
+  /** The owning world's view for raw restores. */
+  readonly restoreHost: RestoreHost | undefined;
 };
 
 /**
@@ -261,6 +263,7 @@ export function createComponentState(
     type: component,
     getRevision: links.getRevision,
     trackRestore: links.trackRestore,
+    restoreHost: links.restoreHost,
     decode,
   } as never) as DynamicComponentInstance;
   // Owner and changed lists hold at most the cap (or world capacity when uncapped).

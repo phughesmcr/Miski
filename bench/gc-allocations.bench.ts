@@ -441,6 +441,18 @@ const ringSlot = entityIndex(ringEntity);
 const ring = new SnapshotRing([ringInstance], 4);
 ring.capture();
 let ringTick = 0;
+const flipWorld = new World({ capacity: 1_024, components: [ringColumn] });
+await flipWorld.init();
+for (let i = 0; i < 1_024; i++) flipWorld.components.add(ringColumn, flipWorld.entities.createOrThrow(), {});
+const flipStorage = flipWorld.components.getInstanceOrThrow(ringColumn).storage;
+if (flipStorage === null) throw new Error("GC benchmark expected ring column storage");
+// Two captures that differ in every cell: restoring them in turn rewrites every column each time.
+const flipRing = new SnapshotRing([flipWorld.components.getInstanceOrThrow(ringColumn)], 2);
+flipRing.capture();
+flipStorage.partitions.x.fill(1);
+flipStorage.partitions.y.fill(2);
+flipRing.capture();
+let flipAge = 2;
 const healthOwnerEntity = mixed.entities[129]!;
 const transitionEntity = mustCreateEntity(lifecycle.world);
 const enteredExitedEntity = mustCreateEntity(transitionTracking.world);
@@ -890,6 +902,10 @@ const scenarios: Scenario[] = [
     ringX[ringSlot] = ringTick++;
     ring.capture();
     ring.restore(1);
+  }),
+  budgeted("snapshot ring restore - every cell changed", 20_000, () => {
+    flipRing.restore(flipAge);
+    flipAge = 3 - flipAge;
   }),
   budgeted("direct typed-array component writes", 250_000, () => {
     positionStorage.partitions.x[mutationSlot] = (positionStorage.partitions.x[mutationSlot] ?? 0) + 1;

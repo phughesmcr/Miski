@@ -1,5 +1,5 @@
 import { ComponentDataError, ComponentOwnershipError, EntityNotFoundError, formatEntityOutOfRange } from "@/errors.ts";
-import type { ComponentInstanceSpec } from "@/types/component.ts";
+import type { ComponentInstanceSpec, RestoreHost } from "@/types/component.ts";
 import type {
   ComponentData,
   ComponentStorage,
@@ -9,7 +9,7 @@ import type {
 } from "@/types/partitions.ts";
 import { type Entity, entityIndex } from "@/entity/entity.ts";
 import { hasOwnProperty } from "@/utils.ts";
-import { $_RAW_RESTORE_KEY } from "@/constants.ts";
+import { $_RAW_RESTORE_KEY, $_RESTORE_HOST_KEY } from "@/constants.ts";
 import type { ColumnWriter } from "./storage-proxy.ts";
 import type { Component } from "./component.ts";
 
@@ -38,8 +38,11 @@ export class ComponentInstance<
   /** Revision provider */
   readonly #getRevision: () => number;
 
-  /** Raw-restore tracker: marks an owner slot changed (non-owners are ignored), or bumps the revision for -1 */
-  readonly #trackRestore: (slot: number) => void;
+  /** Raw-restore tracker: marks flagged owner slots changed and bumps the revision once */
+  readonly #trackRestore: (slots: Uint8Array) => void;
+
+  /** The owning world's view for raw restores */
+  readonly #restoreHost: RestoreHost;
 
   /** Shared per-column writers (null-prototype), or `null` for tag components */
   readonly #writers: Readonly<Record<string, ColumnWriter>> | null;
@@ -77,12 +80,26 @@ export class ComponentInstance<
    * @param spec The ComponentInstance's specification
    */
   constructor(spec: ComponentInstanceSpec<TValue, TStorage>) {
-    const { has, id, markChanged, proxy, storage, type, getRevision, trackRestore, decode, writers, capacity } = spec;
+    const {
+      has,
+      id,
+      markChanged,
+      proxy,
+      storage,
+      type,
+      getRevision,
+      trackRestore,
+      restoreHost,
+      decode,
+      writers,
+      capacity,
+    } = spec;
     this.id = id;
     this.#has = has;
     this.#markChanged = markChanged;
     this.#getRevision = getRevision ?? (() => 0);
     this.#trackRestore = trackRestore ?? (() => {});
+    this.#restoreHost = restoreHost ?? { highWater: capacity, assertNotInReuseVeto: () => {} };
     this.#decode = decode;
     this.#writers = writers ?? null;
     this.#capacity = capacity;
@@ -117,11 +134,17 @@ export class ComponentInstance<
 
   /**
    * @internal
-   * Track a raw column write made by engine code (`SnapshotRing.restore`): a slot from 0 marks an owner changed and
-   * bumps the revision (a non-owner slot is ignored, as raw writes are); -1 bumps the revision alone.
+   * Track raw column writes made by engine code (`SnapshotRing.restore`), once per component: each owner slot flagged
+   * with 1 is marked changed (a non-owner is ignored, as raw writes are), the flags are cleared and the revision is
+   * bumped.
    */
-  [$_RAW_RESTORE_KEY](slot: number): void {
-    this.#trackRestore(slot);
+  [$_RAW_RESTORE_KEY](slots: Uint8Array): void {
+    this.#trackRestore(slots);
+  }
+
+  /** @internal The owning world's high-water mark and reuse-veto check. */
+  get [$_RESTORE_HOST_KEY](): RestoreHost {
+    return this.#restoreHost;
   }
 
   /**

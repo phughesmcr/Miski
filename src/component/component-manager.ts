@@ -11,7 +11,7 @@ import {
   maxOwnersError,
   NotRegisteredError,
 } from "@/errors.ts";
-import type { DynamicComponent, DynamicComponentInstance } from "@/types/component.ts";
+import type { DynamicComponent, DynamicComponentInstance, RestoreHost } from "@/types/component.ts";
 import { type Entity, entityIndex } from "@/entity/entity.ts";
 import { hasOwnProperty } from "@/utils.ts";
 import type { ComponentData, SchemaOrNull } from "@/types/partitions.ts";
@@ -107,6 +107,7 @@ export class ComponentManager {
    * @param packSlot - Packs a live slot into an entity handle (defaults to generation 0)
    * @param isActive - Validates canonical live entity handles
    * @param sharedStorage - Back columns with a SharedArrayBuffer. The caller has already checked support.
+   * @param restoreHost - The world's high-water mark and reuse-veto check, for code that restores raw columns
    */
   constructor(
     capacity: number,
@@ -115,6 +116,7 @@ export class ComponentManager {
     packSlot: PackSlot = (slot) => packEntity(slot, 0),
     isActive: (entity: Entity) => boolean = (entity) => Number.isInteger(entity) && entity >= 0 && entity < capacity,
     sharedStorage = false,
+    restoreHost: RestoreHost = { highWater: capacity, assertNotInReuseVeto: () => {} },
   ) {
     // create the storage buffer
     const storageSize = components.reduce((acc, component) => acc + getComponentStorageSize(component, capacity), 0);
@@ -141,12 +143,11 @@ export class ComponentManager {
           if (state !== undefined && state.ownerFlags?.[slot] === 1) this.#markChanged(state, slot);
         },
         getRevision: () => this.#states[id]?.revision ?? 0,
-        trackRestore: (slot) => {
+        trackRestore: (slots) => {
           const state = this.#states[id];
-          if (state === undefined) return;
-          if (slot < 0) this.#bumpRevision(state);
-          else if (state.ownerFlags?.[slot] === 1) this.#markChanged(state, slot);
+          if (state !== undefined) this.#trackRestore(state, slots);
         },
+        restoreHost,
       });
       this.#states.push(state);
       if (state.sideKeys.length > 0) this.#sideStates.push(state);
@@ -273,6 +274,21 @@ export class ComponentManager {
     }
     if (state.sideKeys.length > 0) this.#stageSideInitial(state, data, template);
     if (state.usesSparseStorage) this.#reserveSparseSlot(state, flags, slot);
+  }
+
+  /**
+   * Track a raw restore: mark each flagged owner slot changed, clear the flags and bump the revision once. Flagged
+   * non-owner slots are ignored, as raw writes are.
+   */
+  #trackRestore(state: ComponentState, slots: Uint8Array): void {
+    const flags = state.ownerFlags;
+    const changed = state.changed;
+    for (let slot = 0; slot < slots.length; slot++) {
+      if (slots[slot] === 0) continue;
+      slots[slot] = 0;
+      if (flags !== null && flags[slot] === 1 && !changed.has(slot)) changed.add(slot);
+    }
+    this.#bumpRevision(state);
   }
 
   /** Mark a data component changed once per entity per refresh window. */

@@ -405,7 +405,9 @@ copied whole, at world capacity, so a ring holds `depth * capacity` cells per
 column. `capture()` stores the current cells; `restore(1)` puts the latest
 capture back, and a higher age walks the ring. Restore bumps the revision of
 each component whose cells differed and marks the differing owners changed,
-so `queryRevision` and `getChanged` see it. It does not restore ownership,
+so `queryRevision` and `getChanged` see it. Cells are compared bit for bit,
+and only slots below the world's `highWater` (the higher of its value at
+capture and at restore) are covered. It does not restore ownership,
 archetypes, or string / object columns, and it allocates only when it is
 constructed. Cells are restored by slot without generations: an entity that
 reuses a slot after the capture receives the old occupant's values.
@@ -429,7 +431,8 @@ predicate returns true (a caller-owned clock can express a reuse delay).
 `createAt` ignores the veto. The predicate is not saved or rolled back. It runs
 inside allocation and may be asked about a slot more than once, so keep it pure;
 changing the world from inside it (create, destroy, add or remove a component,
-instantiate, roll back, load) throws a `WorldStateError`. `create(bundle)` and
+instantiate, add or remove a relation pair, roll back, load, restore a
+`SnapshotRing`) throws a `WorldStateError`. `create(bundle)` and
 prefab spawns take a slot directly, so a reserved band or a veto costs them no
 scan; `getAvailableCount()` is O(1) without a veto and asks a veto about every
 free slot.

@@ -112,6 +112,7 @@ export class WorldMutations {
 
   /** Add or remove a relation presence tag through the archetype path (used by world.relations only). */
   setRelationPresence(instance: DynamicComponentInstance, entity: Entity, present: boolean): void {
+    this.#entityManager.assertNotInReuseVeto();
     const changed = present ?
       this.#commitAddComponent(instance, entity) :
       this.#commitRemoveComponent(instance, entity);

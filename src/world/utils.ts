@@ -15,11 +15,6 @@ function hasUniqueComponentNames(components: WorldSpec["components"]): boolean {
 }
 
 /**
- * Test if an object is a valid WorldSpec
- * @param spec The object to test
- * @returns `true` if the object is a valid WorldSpec, `false` otherwise
- */
-/**
  * Why `reservedSlots` or `slotPolicy` is invalid, or `null` when those fields are absent or valid.
  * Other WorldSpec fields are checked by {@link isValidWorldSpec}.
  */
@@ -44,6 +39,11 @@ export function describeSlotOptionsError(spec: unknown): string | null {
   return null;
 }
 
+/**
+ * Test if an object is a valid WorldSpec
+ * @param spec The object to test
+ * @returns `true` if the object is a valid WorldSpec, `false` otherwise
+ */
 export function isValidWorldSpec(spec: unknown): spec is WorldSpec {
   if (isObject(spec) === false) return false;
   if (describeSlotOptionsError(spec) !== null) return false;

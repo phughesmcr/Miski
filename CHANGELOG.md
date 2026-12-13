@@ -10,6 +10,16 @@
   differed and marks the differing owners changed, so `queryRevision` and
   `getChanged` see restored values. It stores no generations, so a slot reused
   since the capture gets the old values; this is documented.
+- `SnapshotRing.restore` compares a 32-bit word at a time and marks each
+  component once, so restoring 6 columns at 8192 slots takes about 30 µs when
+  nothing changed (was 90 µs) and 165 µs when every cell did (was 420 µs).
+  Cells are compared bit for bit: two NaN payloads differ, as `-0` and `0` do.
+  It now covers only the slots below `entities.highWater`, taking the higher of
+  its value at capture and at restore. A raw write to a slot that no entity
+  held at either time is no longer reverted.
+- The reuse veto guard also covers `relations.add` / `remove` / `removeAll`,
+  `SnapshotRing.restore` and `loadWorld`, which now throw `WorldStateError`
+  from inside the veto.
 
 - `WorldSpec.sharedStorage: true` stores numeric columns in a `SharedArrayBuffer`
   via `SharedPartitionedBuffer`. The `world.sharedMemory` getter returns that

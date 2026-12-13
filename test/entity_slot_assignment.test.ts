@@ -10,6 +10,7 @@ import {
   entityIndex,
   loadWorld,
   Prefab,
+  Relation,
   saveWorld,
   SpecError,
   World,
@@ -179,6 +180,39 @@ Deno.test("a reuse veto that changes the world throws a WorldStateError and leav
   const next = world.entities.createOrThrow([[marker]]);
   assert(entityIndex(next) !== entityIndex(live), "the next create takes a fresh slot");
   assertStrictEquals(world.entities.getActiveCount(), 2, "two distinct live entities");
+  await world.destroy();
+});
+
+Deno.test("a reuse veto cannot change relation pairs or load a save", async () => {
+  const likes = new Relation({ name: "vetoLikes", schema: { weight: Float32Array } });
+  const world = new World({ capacity: 8, components: [likes] });
+  await world.init();
+  const source = world.entities.createOrThrow();
+  const first = world.entities.createOrThrow();
+  const second = world.entities.createOrThrow();
+  world.relations.add(likes, source, first, { weight: 1 });
+  const bytes = saveWorld(world);
+  const attempts: Array<() => unknown> = [
+    // A second pair never touches the presence tag, so it needs its own guard.
+    () => world.relations.add(likes, source, second),
+    () => world.relations.add(likes, second, first),
+    () => world.relations.add(likes, source, first, { weight: 2 }),
+    () => world.relations.remove(likes, source, first),
+    () => world.relations.removeAll(likes, source),
+    () => loadWorld(world, bytes),
+  ];
+  for (let i = 0; i < attempts.length; i++) {
+    world.entities.setReuseVeto(() => {
+      attempts[i]!();
+      return false;
+    });
+    assertThrows(() => world.entities.create(), WorldStateError, "reuse veto must not change the world");
+    world.entities.setReuseVeto(null);
+    assert(world.relations.has(likes, source, first), `attempt ${i}: the pair survives`);
+    assert(!world.relations.has(likes, source, second), `attempt ${i}: no second pair was added`);
+    assert(!world.relations.has(likes, second, first), `attempt ${i}: no new source was added`);
+    assertStrictEquals(world.relations.getData(likes, source, first)!.weight, 1, `attempt ${i}: data is unchanged`);
+  }
   await world.destroy();
 });
 

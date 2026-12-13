@@ -1,6 +1,18 @@
 /// <reference lib="deno.ns" />
 
-import { ArgumentError, Component, entityIndex, field, Query, SnapshotRing, SpecError, World } from "../mod.ts";
+import {
+  ArgumentError,
+  asSlotIndex,
+  Component,
+  entityIndex,
+  field,
+  Query,
+  SnapshotRing,
+  SpecError,
+  World,
+  WorldRollbackScope,
+  WorldStateError,
+} from "../mod.ts";
 import { assert, assertEquals, assertThrows, ids } from "./helpers.ts";
 
 const Position = new Component({ name: "ringPosition", schema: { x: Float32Array, y: Float32Array } });
@@ -105,14 +117,101 @@ Deno.test("restore bumps the revision and marks restored owners changed", async 
 Deno.test("restoring a non-owner cell bumps the revision without marking it changed", async () => {
   const world = new World({ capacity: 16, components: [Health] });
   await world.init();
+  const bystander = world.entities.createOrThrow();
+  const slot = entityIndex(bystander);
   const health = world.components.getInstanceOrThrow(Health);
   const query = new Query({ all: [Health] });
   const ring = new SnapshotRing([health], 1);
   ring.capture();
-  health.storage.partitions.hp[3] = 4;
+  health.storage.partitions.hp[slot] = 4;
   const before = world.queryRevision(query);
   ring.restore();
-  assertEquals(health.storage.partitions.hp[3], 0, "the stray cell is restored");
+  assertEquals(health.storage.partitions.hp[slot], 0, "the stray cell is restored");
   assert(world.queryRevision(query) > before, "the component revision moves");
   assertEquals(ids(world.components.getChanged(Health)), [], "a non-owner is never reported changed");
+});
+
+Deno.test("restore stops at the higher of the captured and current high-water marks", async () => {
+  const world = new World({ capacity: 16, components: [Health] });
+  await world.init();
+  const health = world.components.getInstanceOrThrow(Health);
+  const column = health.storage.partitions.hp;
+  const ring = new SnapshotRing([health], 1);
+  ring.capture();
+  world.entities.createAt(asSlotIndex(2));
+  column[2] = 1;
+  column[3] = 1;
+  ring.restore();
+  assertEquals(column[2], 0, "a slot issued since the capture is restored");
+  assertEquals(column[3], 1, "a slot no entity ever held is not walked");
+
+  const scope = new WorldRollbackScope(world);
+  const top = world.entities.createAt(asSlotIndex(9));
+  world.components.add(Health, top, { hp: 5 });
+  ring.capture();
+  scope.restore();
+  assert(world.entities.highWater <= 9, "rollback lowered the mark");
+  column[9] = 8;
+  ring.restore();
+  assertEquals(column[9], 5, "the captured mark still covers the slot");
+});
+
+Deno.test("restore compares and copies bits across every column width", async () => {
+  const Wide = new Component({
+    name: "ringWide",
+    schema: {
+      f: Float32Array,
+      d: Float64Array,
+      u8: Uint8Array,
+      i16: Int16Array,
+    },
+  });
+  // A capacity that is not a multiple of 4 leaves a tail past the last whole word.
+  const world = new World({ capacity: 19, components: [Wide] });
+  await world.init();
+  for (let slot = 0; slot < 19; slot++) world.components.add(Wide, world.entities.createOrThrow(), {});
+  world.refresh();
+  const wide = world.components.getInstanceOrThrow(Wide);
+  const { f, d, u8, i16 } = wide.storage!.partitions;
+  const bits = new Int32Array(f.buffer, f.byteOffset, f.length);
+  bits[1] = -1; // two NaN payloads under the float view
+  bits[2] = -2;
+  d[3] = -0;
+  const ring = new SnapshotRing([wide], 1);
+  ring.capture();
+
+  bits[1] = -2;
+  bits[2] = -1;
+  d[3] = 0;
+  d[4] = 5;
+  u8[18] = 6;
+  i16[17] = 7;
+  const revision = wide.revision;
+  ring.restore();
+  assertEquals([bits[1], bits[2]], [-1, -2], "NaN payloads are restored bit for bit");
+  assert(Object.is(d[3], -0), "-0 is restored over 0");
+  assertEquals([d[4], u8[18], i16[17]], [0, 0, 0], "wide, byte and halfword cells are restored");
+  assertEquals(wide.revision, revision + 1, "one revision per restore");
+  const changed = Array.from(world.components.getChanged(Wide), entityIndex).sort((a, b) => a - b);
+  assertEquals(changed, [1, 2, 3, 4, 17, 18], "each differing slot is marked");
+
+  ring.restore();
+  assertEquals(wide.revision, revision + 1, "a second restore finds nothing to write");
+});
+
+Deno.test("SnapshotRing restore throws inside the reuse veto and writes nothing", async () => {
+  const world = new World({ capacity: 16, components: [Health] });
+  await world.init();
+  const health = world.components.getInstanceOrThrow(Health);
+  const column = health.storage.partitions.hp;
+  const ring = new SnapshotRing([health], 1);
+  world.entities.createAt(asSlotIndex(0));
+  ring.capture();
+  column[0] = 3;
+  world.entities.setReuseVeto(() => {
+    ring.restore();
+    return false;
+  });
+  assertThrows(() => world.entities.create(), WorldStateError, "reuse veto");
+  assertEquals(column[0], 3, "nothing was written");
 });

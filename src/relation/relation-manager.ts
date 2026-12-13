@@ -190,19 +190,23 @@ export class RelationManager {
   // ---------------------------------------------------------------- public API
 
   /** Build the public `world.relations` API. */
-  createAPI(assertInitialized: () => void): WorldRelationAPI {
+  createAPI(assertInitialized: () => void, veto: { assertNotInReuseVeto(): void }): WorldRelationAPI {
     const visited = this.#visited;
     const host = this.#host;
     const api: WorldRelationAPI = {
       add: (relation, source, target, data) => {
+        // Before the pair store is touched: the presence path only runs for a source's first or last pair.
+        veto.assertNotInReuseVeto();
         assertInitialized();
         this.store(relation).add(source, target, data as Readonly<Record<string, number>> | undefined);
       },
       remove: (relation, source, target) => {
+        veto.assertNotInReuseVeto();
         assertInitialized();
         return this.store(relation).remove(source, target);
       },
       removeAll: (relation, source) => {
+        veto.assertNotInReuseVeto();
         assertInitialized();
         return this.store(relation).removeAll(source);
       },
