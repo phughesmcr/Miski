@@ -3,6 +3,7 @@ import type { Partition } from "@phughesmcr/partitionedbuffer";
 import type { $_COMPONENT_ID_KEY, $_PARTITION_KEY } from "@/constants.ts";
 import type { ComponentInstance } from "@/component/component-instance.ts";
 import type { ColumnWriter } from "@/component/storage-proxy.ts";
+import type { SlotSet } from "@/component/slot-set.ts";
 import type { Component } from "@/component/component.ts";
 import type { Entity } from "@/entity/entity.ts";
 import type {
@@ -158,6 +159,8 @@ export type ComponentInstanceSpec<
   has(entity: Entity): boolean;
   /** Ownership-guarded changed marker */
   markChanged(entity: Entity): boolean;
+  /** Sticky dirty slots: omitted when the world did not enable them, `null` for tags */
+  dirty?: SlotSet | null;
   /** Optional revision provider */
   getRevision?: () => number;
   /** Optional raw-restore tracker: a slot from 0 marks an owner changed (non-owners ignored); -1 bumps the revision */

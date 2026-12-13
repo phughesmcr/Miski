@@ -1,4 +1,5 @@
-import type { QueryEntityList } from "../mod.ts";
+import { entityIndex } from "../mod.ts";
+import type { DynamicComponent, Entity, QueryEntityList, World } from "../mod.ts";
 
 export function assert(condition: boolean, message: string): asserts condition {
   if (!condition) {
@@ -106,4 +107,37 @@ export function listIds(list: QueryEntityList): number[] {
     result[i] = list.entities[i]!;
   }
   return result;
+}
+
+/**
+ * A rollback adds what it puts back to the changed window. Mark the same on `control`, in owner order, so it can still
+ * be compared exactly with `subject`. Call just before `subject` restores, while `control` holds the captured state.
+ *
+ * @returns the marked slots per component name
+ */
+export function markRolledBack(
+  subject: World,
+  control: World,
+  components: readonly DynamicComponent[],
+): Map<string, Set<number>> {
+  const speculative = new Map<number, Entity>(
+    Array.from(subject.entities.getActive(), (entity) => [entityIndex(entity), entity]),
+  );
+  const marked = new Map<string, Set<number>>();
+  for (const component of components) {
+    const slots = new Set<number>();
+    marked.set(component.name, slots);
+    const instance = control.components.getInstanceOrThrow(component);
+    for (const entity of Array.from(control.components.getOwners(component))) {
+      const current = speculative.get(entityIndex(entity));
+      if (current !== undefined && subject.components.has(component, current)) {
+        const now: Record<string, unknown> = subject.components.getDataOrThrow(component, current);
+        const captured: Record<string, unknown> = control.components.getDataOrThrow(component, entity);
+        if (Object.keys(captured).every((key) => Object.is(now[key], captured[key]))) continue;
+      }
+      instance.markChanged(entity);
+      slots.add(entityIndex(entity));
+    }
+  }
+  return marked;
 }

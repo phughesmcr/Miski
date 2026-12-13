@@ -381,6 +381,7 @@
 
 // --- Core ---
 export { Component } from "@/component/component.ts";
+export { collectDirtyCells } from "@/component/dirty-compare.ts";
 export {
   AlreadyRegisteredError,
   ArgumentError,

@@ -46,6 +46,28 @@
   allocator keeps a running count of occupied reserved slots. A veto that
   changes the world throws a `WorldStateError`, and a slot is re-checked after
   the veto answers. `createEcsWorld` accepts `reservedSlots` and `slotPolicy`.
+- `WorldSpec.dirtySlots: true` records a sticky per-slot dirty bit for writes
+  through the storage API (`set`, `setData`, the proxy, `markChanged`).
+  `isDirty`, `clearDirty` and `getDirty` read and clear it. `refresh` does not.
+  `getDirty` yields entities in ascending slot order. `isDirty` and `getDirty`
+  throw on an uninitialized world, as `clearDirty` already did. A direct
+  `storage.partitions` store does not set the bit: a Proxy on the column
+  allocated about 0.48 bytes per write. Compare the cells instead.
+  `world.components.collectDirty(component, shadow, out)` writes the owning
+  entities whose dense numeric cells differ from a caller-owned shadow (one
+  typed array per column, same lengths) into `out`, in slot order, and
+  allocates nothing. A flat row-major block uses
+  `collectDirtyCells(current, shadow, stride, slotCount, out)`, which writes
+  differing slots, comparing the bits of float views so integers stored in them
+  are told apart. Neither copies the shadow; copy it after sending. Rollback and
+  `loadWorld` set the sticky bit of every owner they give back or whose values
+  they rewrite, capped and string / object fields included, and drop the bit of
+  a slot that loses the component. `collectDirty` is bounded by `highWater`.
+  The default is off, so worlds that never read the bits allocate no dirty-slot
+  storage. The bits are not part of a save.
+- **Behaviour change:** a rollback adds every owner it gives back or rewrites to
+  the changed window, on top of the window captured with the scope. Before,
+  `getChanged` held only the captured window.
 
 ## 1.0.0-beta.5 — 2026-11-22
 

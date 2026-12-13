@@ -410,6 +410,36 @@ archetypes, or string / object columns, and it allocates only when it is
 constructed. Cells are restored by slot without generations: an entity that
 reuses a slot after the capture receives the old occupant's values.
 
+`dirtySlots: true` adds a sticky bit that `refresh` does not empty. `set`,
+`setData`, the proxy and `markChanged` set `isDirty`; `clearDirty` empties one
+entity or the whole component, and `getDirty` lists them in ascending slot
+order. A direct `storage.partitions[key][slot] = value` does not set the bit.
+A Proxy on the column would see that store and allocates about half a byte per
+write, which misses the hot-path budget.
+
+Compare the cells with a shadow you allocate once. One typed array per numeric
+column, each the same length as the column, plus a reusable `out`:
+
+```ts
+const columns = instance.storage.partitions;
+const shadow = [new Float32Array(columns.x.length), new Float32Array(columns.y.length)];
+const out = new Uint32Array(16);
+const count = world.components.collectDirty(Position, shadow, out);
+// out[0 .. count) are packed handles, slot order. Then shadow[0].set(columns.x).
+```
+
+`collectDirty` allocates nothing and does not read the sticky bits, so it works
+with `dirtySlots` off. A flat row-major word block (`slot * words + ofs`) calls
+`collectDirtyCells(current, shadow, words, slotCount, out)`, which writes the
+differing slots. Copy the shadow after sending.
+
+Rollback and `loadWorld` set the sticky bit of every owner they give back or
+whose values they rewrite, including capped components and string / object
+fields, and drop the bit of a slot that loses the component. Fields with a
+`clone` hook always count as rewritten. `collectDirty` reads the cells, so it
+sees a restore with or without the bit. The default is off and allocates
+nothing. The bits are not part of a save.
+
 ### :ghost: Entities
 
 Packed generational handles (slot + generation). Destroying an entity recycles
@@ -873,7 +903,9 @@ const typed = createEcsWorld({ capacity: 1024, schema, relations: { ChildOf: { e
 
 Rollback restores ownership, the component values of owned rows (dense and
 capped sparse), and the changed and archetype transition windows captured
-before the scope. Its cost scales with the owner count, not world capacity, so
+before the scope. It then adds every owner it gave back or rewrote to the
+changed window, so a consumer that read a speculative value hears of the
+restore. Its cost scales with the owner count, not world capacity, so
 raw writes to slots that do not own the component are not captured.
 Restoration is order-neutral: the next allocated slots and the iteration order
 of queries and owners match a world that never ran the speculative work.

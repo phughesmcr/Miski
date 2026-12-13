@@ -41,6 +41,13 @@ export type WorldSpec = {
    * `lowest-free` reuses the smallest eligible slot, which wraps that slot's generation under churn.
    */
   slotPolicy?: SlotAllocationPolicy;
+  /**
+   * When `true`, writes through the storage API set a sticky per-slot dirty bit (`isDirty` / `getDirty` /
+   * `clearDirty`). A direct `storage.partitions` store does not: intercepting it needs a Proxy, which allocates
+   * about half a byte per write and misses the hot-path budget. Default `false`, so worlds that never read the
+   * bits allocate none.
+   */
+  dirtySlots?: boolean;
 };
 
 /** The state of a World */
