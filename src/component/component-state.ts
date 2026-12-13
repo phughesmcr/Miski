@@ -6,8 +6,7 @@ import {
 } from "@phughesmcr/partitionedbuffer";
 
 import { $_PARTITION_KEY } from "@/constants.ts";
-import { type Entity, entityIndex, type PackSlot } from "@/entity/entity.ts";
-import { WorldStateError } from "@/errors.ts";
+import type { Entity, PackSlot } from "@/entity/entity.ts";
 import { isFieldDescriptor } from "@/schema/field.ts";
 import type { DynamicComponent, DynamicComponentInstance } from "@/types/component.ts";
 import type { ComponentStorage, SchemaOrNull, TypedArray, TypedArrayConstructor } from "@/types/partitions.ts";
@@ -22,9 +21,6 @@ import {
   type SideField,
 } from "./field-codec.ts";
 import { SlotSet } from "./slot-set.ts";
-
-/** Thrown by dirty-slot reads when the world was constructed without `dirtySlots: true`. */
-export const DIRTY_SLOTS_DISABLED = "Dirty slots are not enabled. Pass dirtySlots: true to the world.";
 import { createColumnWriters, StorageProxy } from "./storage-proxy.ts";
 
 /** Sparse (capped) storage column; every column of one component shares a single slot -> row index. */
@@ -275,22 +271,7 @@ export function createComponentState(
     getRevision: links.getRevision,
     trackRestore: links.trackRestore,
     decode,
-    isDirty: (entity: Entity) => {
-      if (!trackDirty) throw new WorldStateError(DIRTY_SLOTS_DISABLED);
-      if (dirty === null || !links.has(entity)) return false;
-      return dirty.has(entityIndex(entity));
-    },
-    clearDirty: (entity?: Entity) => {
-      if (!trackDirty) throw new WorldStateError(DIRTY_SLOTS_DISABLED);
-      if (dirty === null) return;
-      if (entity === undefined) {
-        dirty.clear();
-        return;
-      }
-      if (!links.has(entity)) return;
-      const slot = entityIndex(entity);
-      if (dirty.has(slot)) dirty.remove(slot);
-    },
+    dirty: trackDirty ? dirty : undefined,
   } as never) as DynamicComponentInstance;
   // Owner and changed lists hold at most the cap (or world capacity when uncapped).
   const listCapacity = maxOwners === 0 ? capacity : Math.min(maxOwners, capacity);

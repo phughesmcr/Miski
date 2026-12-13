@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- `SnapshotRing` keeps a fixed number of in-place copies of the dense numeric
+  columns of a component subset. `capture` and `restore` allocate nothing
+  after construction. String and object columns, tags and capped columns are
+  rejected. Ownership and archetypes are left to rollback.
+- `SnapshotRing.restore` bumps the revision of each component whose cells
+  differed and marks the differing owners changed, so `queryRevision` and
+  `getChanged` see restored values. It stores no generations, so a slot reused
+  since the capture gets the old values; this is documented.
+
+- `WorldSpec.sharedStorage: true` stores numeric columns in a `SharedArrayBuffer`
+  via `SharedPartitionedBuffer`. The `world.sharedMemory` getter returns that
+  buffer and its layout. `PartitionedBuffer` still extends `ArrayBuffer`, so it
+  cannot itself be shared. The default stays a normal buffer. Sparse owner
+  indexes stay on the creating thread, and column writes are not atomic.
+  Construction throws `SpecError` when `SharedArrayBuffer` is unavailable.
+  `EcsWorld` (`createEcsWorld`) forwards `sharedStorage`. Slot occupancy and
+  generations are not shared, so a worker cannot tell which slots are live, and
+  a capped (sparse) component's rows cannot be matched to slots off-thread.
+  Save/load and rollback write into the shared columns in place.
+
 - `world.entities.inSlotOrder()` walks live entities in ascending slot order up
   to `world.entities.highWater`, with no packing pass. The cursor reads
   occupancy on each step, so a destroy it has not reached is skipped and a
@@ -26,38 +46,6 @@
   allocator keeps a running count of occupied reserved slots. A veto that
   changes the world throws a `WorldStateError`, and a slot is re-checked after
   the veto answers. `createEcsWorld` accepts `reservedSlots` and `slotPolicy`.
-- `WorldSpec.sharedStorage: true` stores numeric columns in a `SharedArrayBuffer`
-  via `SharedPartitionedBuffer`. The `world.sharedMemory` getter returns that
-  buffer and its layout. `PartitionedBuffer` still extends `ArrayBuffer`, so it
-  cannot itself be shared. The default stays a normal buffer. Sparse owner
-  indexes stay on the creating thread, and column writes are not atomic.
-  Construction throws `SpecError` when `SharedArrayBuffer` is unavailable.
-  `EcsWorld` (`createEcsWorld`) forwards `sharedStorage`. Slot occupancy and
-  generations are not shared, so a worker cannot tell which slots are live, and
-  a capped (sparse) component's rows cannot be matched to slots off-thread.
-  Save/load and rollback write into the shared columns in place.
-- `@phughesmcr/miski/quake-compat` exports `createWordBlock(world, { words,
-  vec3Fields, shared })`: one flat row-major buffer, `slot * words + ofs`, with
-  `Int32Array` and `Float32Array` views of the same bytes. A vec3 is three
-  adjacent words. No view is allocated per slot. `clearSlot` zeros one row;
-  the entity API has no create or destroy listener, so the caller uses it when
-  a slot is created or destroyed. `diffInto(shadow, out)` is `collectDirtyCells`
-  over `[0, highWater)`. `shared: true` stores the block in a `SharedArrayBuffer`
-  from `SharedPartitionedBuffer` (its own buffer, not `world.sharedMemory`) and
-  throws `SpecError` when `SharedArrayBuffer` is missing. Pass `block.ints` to
-  `SnapshotRing` to capture it. Core does not import this module. A reuse delay
-  is `entities.setReuseVeto`.
-- `SnapshotRing` keeps a fixed number of in-place copies of the dense numeric
-  columns of a component subset, and of any extra numeric typed arrays passed
-  as a third argument (a word block's `ints`). `capture` and `restore` allocate
-  nothing after construction. String and object columns, tags and capped
-  columns are rejected. A raw buffer has no owner, so restoring it writes the
-  differing cells and does not mark a slot. Ownership and archetypes are left
-  to rollback.
-- `SnapshotRing.restore` bumps the revision of each component whose cells
-  differed and marks the differing owners changed, so `queryRevision` and
-  `getChanged` see restored values. It stores no generations, so a slot reused
-  since the capture gets the old values; this is documented.
 - `WorldSpec.dirtySlots: true` records a sticky per-slot dirty bit for writes
   through the storage API (`set`, `setData`, the proxy, `markChanged`).
   `isDirty`, `clearDirty` and `getDirty` read and clear it. `refresh` does not.
@@ -70,11 +58,27 @@
   typed array per column, same lengths) into `out`, in slot order, and
   allocates nothing. A flat row-major block uses
   `collectDirtyCells(current, shadow, stride, slotCount, out)`, which writes
-  differing slots. Neither copies the shadow; copy it after sending. Rollback
-  sets the sticky bit when a restored dense cell differs from the value it
-  replaced. `collectDirty` reads the cells, so it sees that restore with or
-  without the bit. The default is off, so worlds that never read the bits
-  allocate no dirty-slot storage. The bits are not part of a save.
+  differing slots, comparing the bits of float views so integers stored in them
+  are told apart. Neither copies the shadow; copy it after sending. Rollback and
+  `loadWorld` set the sticky bit of every owner they give back or whose values
+  they rewrite, capped and string / object fields included, and drop the bit of
+  a slot that loses the component. `collectDirty` is bounded by `highWater`.
+  The default is off, so worlds that never read the bits allocate no dirty-slot
+  storage. The bits are not part of a save.
+- **Behaviour change:** a rollback adds every owner it gives back or rewrites to
+  the changed window, on top of the window captured with the scope. Before,
+  `getChanged` held only the captured window.
+- `@phughesmcr/miski/quake-compat` exports `createWordBlock(world, { words,
+  vec3Fields, shared })`: one flat row-major buffer, `slot * words + ofs`, with
+  `Int32Array` and `Float32Array` views of the same bytes. A vec3 is three
+  adjacent words. No view is allocated per slot. `clearSlot` zeros one row;
+  the entity API has no create or destroy listener, so the caller uses it when
+  a slot is created or destroyed. `diffInto(shadow, out)` is `collectDirtyCells`
+  over `[0, highWater)`. `shared: true` stores the block in a `SharedArrayBuffer`
+  from `SharedPartitionedBuffer` (its own buffer, not `world.sharedMemory`) and
+  throws `SpecError` when `SharedArrayBuffer` is missing. Pass `block.ints` to
+  `SnapshotRing` to capture it. Core does not import this module. A reuse delay
+  is `entities.setReuseVeto`.
 
 ## 1.0.0-beta.5 — 2026-11-22
 

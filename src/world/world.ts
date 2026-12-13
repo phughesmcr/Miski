@@ -324,8 +324,6 @@ export class World {
    * @throws {SpecError} - If the provided spec object is invalid
    */
   constructor(spec: WorldSpec) {
-    const slotError = describeSlotOptionsError(spec);
-    if (slotError !== null) throw new SpecError(`Invalid WorldSpec: ${slotError}`);
     const sharedError = describeSharedStorageError(spec);
     if (sharedError !== null) throw new SpecError(`Invalid WorldSpec: ${sharedError}`);
     if (spec.sharedStorage === true && !SharedPartitionedBuffer.isSupported()) {
@@ -333,6 +331,8 @@ export class World {
         "Invalid WorldSpec: sharedStorage requires SharedArrayBuffer (a cross-origin isolated page)",
       );
     }
+    const slotError = describeSlotOptionsError(spec);
+    if (slotError !== null) throw new SpecError(`Invalid WorldSpec: ${slotError}`);
     const dirtyError = describeDirtySlotsError(spec);
     if (dirtyError !== null) throw new SpecError(`Invalid WorldSpec: ${dirtyError}`);
     if (isValidWorldSpec(spec) === false) {
@@ -356,6 +356,7 @@ export class World {
       (entity) => this.#entityManager.isActive(entity),
       spec.sharedStorage === true,
       spec.dirtySlots === true,
+      this.#entityManager,
     );
 
     this.#archetypeManager = new ArchetypeManager(capacity, components.length, packSlot);
@@ -732,7 +733,7 @@ export class World {
     this.#entityManager.assertNotInReuseVeto();
     this.#closeRollbackState(state);
     this.#entityManager.restoreState(state.entities);
-    this.#componentManager.restoreSnapshot(state.componentSnapshot);
+    this.#componentManager.restoreSnapshot(state.componentSnapshot, true);
     this.#archetypeManager.restoreState(state.archetypes);
     if (state.relations !== undefined) this.#relationManager?.restoreState(state.relations);
     this.#queryManager.invalidate();

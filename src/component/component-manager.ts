@@ -1,6 +1,6 @@
 import { type BufferLayout, PartitionedBuffer, SharedPartitionedBuffer } from "@phughesmcr/partitionedbuffer";
 
-import { $_COMPONENT_ID_KEY } from "@/constants.ts";
+import { $_COMPONENT_ID_KEY, DIRTY_SLOTS_DISABLED } from "@/constants.ts";
 import { type EntityArray, packEntity, type PackSlot } from "@/entity/entity.ts";
 import { SlotPackIteratorPool } from "@/entity/pooled-entity-iterator.ts";
 import {
@@ -28,7 +28,6 @@ import {
 import {
   type ComponentState,
   createComponentState,
-  DIRTY_SLOTS_DISABLED,
   getComponentStorageSize,
   type SparseColumn,
 } from "./component-state.ts";
@@ -98,6 +97,9 @@ export class ComponentManager {
   #isActive: (entity: Entity) => boolean;
   /** When true, API writes record a sticky per-slot dirty bit. Direct column stores do not. */
   #trackDirty: boolean;
+
+  /** Bounds slot walks: no owner sits at or above `highWater`. */
+  #host: { readonly highWater: number };
   /** Packs a live slot into the entity handle {@link collectDirty} writes. */
   readonly #packSlot: PackSlot;
   /** Tracking callbacks used by rollback restore (allocated once). */
@@ -116,6 +118,7 @@ export class ComponentManager {
    * @param isActive - Validates canonical live entity handles
    * @param sharedStorage - Back columns with a SharedArrayBuffer. The caller has already checked support.
    * @param trackDirty - Record sticky dirty slots for API writes
+   * @param host - The slot allocator, whose `highWater` bounds `collectDirty`
    */
   constructor(
     capacity: number,
@@ -125,6 +128,7 @@ export class ComponentManager {
     isActive: (entity: Entity) => boolean = (entity) => Number.isInteger(entity) && entity >= 0 && entity < capacity,
     sharedStorage = false,
     trackDirty = false,
+    host: { readonly highWater: number } = { highWater: capacity },
   ) {
     // create the storage buffer
     const storageSize = components.reduce((acc, component) => acc + getComponentStorageSize(component, capacity), 0);
@@ -135,6 +139,7 @@ export class ComponentManager {
     this.#iterators = new SlotPackIteratorPool(packSlot);
     this.#isActive = isActive;
     this.#trackDirty = trackDirty;
+    this.#host = host;
     this.#packSlot = packSlot;
     this.#registryByName = Object.create(null);
     this.#publicRegistry = {};
@@ -710,7 +715,8 @@ export class ComponentManager {
     let written = 0;
     const room = out.length;
     const pack = this.#packSlot;
-    for (let slot = 0; slot < this.#capacity; slot++) {
+    const end = this.#host.highWater;
+    for (let slot = 0; slot < end; slot++) {
       if (flags[slot] !== 1 || !dirtyColumnsDiffer(columns, shadow, slot)) continue;
       if (written === room) {
         throw new ArgumentError(`collectDirty out length ${room} cannot hold every dirty slot`);
@@ -1020,8 +1026,11 @@ export class ComponentManager {
     return this.#states;
   }
 
-  /** Restore a full ownership + column snapshot for rollback. */
-  restoreSnapshot(snapshot: ComponentManagerSnapshot): void {
-    restoreComponentManagerSnapshot(this.#states, snapshot, this.#snapshotHooks);
+  /**
+   * Restore a full ownership + column snapshot, for rollback or a world load.
+   * @param rollback - Add the restored changes to the changed window
+   */
+  restoreSnapshot(snapshot: ComponentManagerSnapshot, rollback = false): void {
+    restoreComponentManagerSnapshot(this.#states, snapshot, this.#snapshotHooks, rollback);
   }
 }

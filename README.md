@@ -438,9 +438,12 @@ differing slots. `createWordBlock(...).diffInto(shadow, out)` does that for
 `[0, world.entities.highWater)`. Copy the shadow after sending. Pass
 `block.ints` to `SnapshotRing` to capture the block.
 
-Rollback sets the sticky bit when a restored dense cell differs from the value
-it replaced. `collectDirty` sees that restore because it reads the cells. The
-default is off and allocates nothing. The bits are not part of a save.
+Rollback and `loadWorld` set the sticky bit of every owner they give back or
+whose values they rewrite, including capped components and string / object
+fields, and drop the bit of a slot that loses the component. Fields with a
+`clone` hook always count as rewritten. `collectDirty` reads the cells, so it
+sees a restore with or without the bit. The default is off and allocates
+nothing. The bits are not part of a save.
 
 ### :ghost: Entities
 
@@ -905,7 +908,9 @@ const typed = createEcsWorld({ capacity: 1024, schema, relations: { ChildOf: { e
 
 Rollback restores ownership, the component values of owned rows (dense and
 capped sparse), and the changed and archetype transition windows captured
-before the scope. Its cost scales with the owner count, not world capacity, so
+before the scope. It then adds every owner it gave back or rewrote to the
+changed window, so a consumer that read a speculative value hears of the
+restore. Its cost scales with the owner count, not world capacity, so
 raw writes to slots that do not own the component are not captured.
 Restoration is order-neutral: the next allocated slots and the iteration order
 of queries and owners match a world that never ran the speculative work.

@@ -1,4 +1,10 @@
-import { ComponentDataError, ComponentOwnershipError, EntityNotFoundError, formatEntityOutOfRange } from "@/errors.ts";
+import {
+  ComponentDataError,
+  ComponentOwnershipError,
+  EntityNotFoundError,
+  formatEntityOutOfRange,
+  WorldStateError,
+} from "@/errors.ts";
 import type { ComponentInstanceSpec } from "@/types/component.ts";
 import type {
   ComponentData,
@@ -9,9 +15,10 @@ import type {
 } from "@/types/partitions.ts";
 import { type Entity, entityIndex } from "@/entity/entity.ts";
 import { hasOwnProperty } from "@/utils.ts";
-import { $_RAW_RESTORE_KEY } from "@/constants.ts";
+import { $_RAW_RESTORE_KEY, DIRTY_SLOTS_DISABLED } from "@/constants.ts";
 import type { ColumnWriter } from "./storage-proxy.ts";
 import type { Component } from "./component.ts";
+import type { SlotSet } from "./slot-set.ts";
 
 /**
  * A ComponentInstance is the world-local representation of a component.
@@ -35,11 +42,8 @@ export class ComponentInstance<
   /** Ownership-guarded changed marker for hot paths */
   readonly #markChanged: (entity: Entity) => boolean;
 
-  /** Sticky dirty-bit query. Throws when the world did not enable dirty slots. */
-  readonly #isDirty: (entity: Entity) => boolean;
-
-  /** Clears one dirty bit, or all of them when the entity is omitted. */
-  readonly #clearDirty: (entity?: Entity) => void;
+  /** Sticky dirty slots: `undefined` when the world did not enable them, `null` for tags. */
+  readonly #dirty: SlotSet | null | undefined;
 
   /** Revision provider */
   readonly #getRevision: () => number;
@@ -88,8 +92,7 @@ export class ComponentInstance<
       has,
       id,
       markChanged,
-      isDirty,
-      clearDirty,
+      dirty,
       proxy,
       storage,
       type,
@@ -102,8 +105,7 @@ export class ComponentInstance<
     this.id = id;
     this.#has = has;
     this.#markChanged = markChanged;
-    this.#isDirty = isDirty;
-    this.#clearDirty = clearDirty;
+    this.#dirty = dirty;
     this.#getRevision = getRevision ?? (() => 0);
     this.#trackRestore = trackRestore ?? (() => {});
     this.#decode = decode;
@@ -153,7 +155,9 @@ export class ComponentInstance<
    * @throws {WorldStateError} When the world was constructed without `dirtySlots: true`
    */
   isDirty(entity: Entity): boolean {
-    return this.#isDirty(entity);
+    const dirty = this.#dirty;
+    if (dirty === undefined) throw new WorldStateError(DIRTY_SLOTS_DISABLED);
+    return dirty !== null && this.#has(entity) && dirty.has(entityIndex(entity));
   }
 
   /**
@@ -161,7 +165,16 @@ export class ComponentInstance<
    * @throws {WorldStateError} When the world was constructed without `dirtySlots: true`
    */
   clearDirty(entity?: Entity): void {
-    this.#clearDirty(entity);
+    const dirty = this.#dirty;
+    if (dirty === undefined) throw new WorldStateError(DIRTY_SLOTS_DISABLED);
+    if (dirty === null) return;
+    if (entity === undefined) {
+      dirty.clear();
+      return;
+    }
+    if (!this.#has(entity)) return;
+    const slot = entityIndex(entity);
+    if (dirty.has(slot)) dirty.remove(slot);
   }
 
   /**

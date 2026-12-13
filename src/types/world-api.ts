@@ -23,6 +23,15 @@ export type WorldSpec = {
   /** The components to register in the World */
   components: DynamicComponent[];
   /**
+   * When `true`, numeric columns are views of one SharedArrayBuffer (the `world.sharedMemory` getter).
+   * `PartitionedBuffer` itself extends `ArrayBuffer`, so it cannot be shared; this opts into
+   * `SharedPartitionedBuffer`. Requires `SharedArrayBuffer` (a cross-origin isolated page in browsers).
+   * Only column values are shared: slot occupancy, generations and a capped (sparse) component's slot-to-row map
+   * stay on the creating thread, so a worker cannot tell which slots are live. Column writes are not atomic.
+   * Default `false`.
+   */
+  sharedStorage?: boolean;
+  /**
    * Slots in `[0, reservedSlots)` are never issued by `create`. Claim them with `createAt`.
    * Default 0. Must be an integer from 0 to `capacity`.
    */
@@ -32,15 +41,6 @@ export type WorldSpec = {
    * `lowest-free` reuses the smallest eligible slot, which wraps that slot's generation under churn.
    */
   slotPolicy?: SlotAllocationPolicy;
-  /**
-   * When `true`, numeric columns are views of one SharedArrayBuffer (the `world.sharedMemory` getter).
-   * `PartitionedBuffer` itself extends `ArrayBuffer`, so it cannot be shared; this opts into
-   * `SharedPartitionedBuffer`. Requires `SharedArrayBuffer` (a cross-origin isolated page in browsers).
-   * Only column values are shared: slot occupancy, generations and a capped (sparse) component's slot-to-row map
-   * stay on the creating thread, so a worker cannot tell which slots are live. Column writes are not atomic.
-   * Default `false`.
-   */
-  sharedStorage?: boolean;
   /**
    * When `true`, writes through the storage API set a sticky per-slot dirty bit (`isDirty` / `getDirty` /
    * `clearDirty`). A direct `storage.partitions` store does not: intercepting it needs a Proxy, which allocates

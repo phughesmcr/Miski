@@ -10,7 +10,7 @@ import {
   WorldRollbackScope,
 } from "../mod.ts";
 import { createEntity, createTestWorld, tagComponent, vec2Component } from "./fixtures.ts";
-import { assert, assertEquals, ids } from "./helpers.ts";
+import { assert, assertEquals, ids, markRolledBack } from "./helpers.ts";
 
 type Rng = () => number;
 
@@ -104,6 +104,7 @@ for (const seed of [3, 29, 777]) {
     const speculation = rng(seed ^ 0x9e3779b9);
     const speculative: Harness = { world: subject.world, live: [...subject.live] };
     for (let i = 0; i < 900; i++) step(speculative, speculation);
+    markRolledBack(subject.world, control.world, [position, capped]);
     point.restore();
 
     assertEquals(observe(subject.world), observe(control.world), "Restore must reproduce the captured state");
