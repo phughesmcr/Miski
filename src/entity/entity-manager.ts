@@ -289,6 +289,11 @@ export class EntityManager {
     return this.#slots.highWater;
   }
 
+  /** The highest {@link highWater} this world has had. Rollback and load never lower it. */
+  get peakHighWater(): number {
+    return this.#slots.peakHighWater;
+  }
+
   /**
    * Live entities in ascending slot order, from 0 up to {@link highWater}.
    * Holes are skipped. The cursor reads occupancy and the high-water mark on each step, so destroying an entity the

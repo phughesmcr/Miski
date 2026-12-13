@@ -152,6 +152,8 @@ export interface ComponentPrivateMethods<TStorage> {
 export type RestoreHost = {
   /** One past the highest slot issued since the last world restore. */
   readonly highWater: number;
+  /** The highest `highWater` the world has had: rows at or above it have never belonged to an entity. */
+  readonly peakHighWater: number;
   /** @throws {WorldStateError} - While the reuse veto is running */
   assertNotInReuseVeto(): void;
 };
@@ -173,8 +175,11 @@ export type ComponentInstanceSpec<
   getRevision?: () => number;
   /** Optional owning-world view for raw restores */
   restoreHost?: RestoreHost;
-  /** Optional raw-restore tracker: marks the flagged owner slots changed, clears the flags and bumps the revision */
-  trackRestore?: (slots: Uint8Array) => void;
+  /**
+   * Optional raw-restore tracker: marks the flagged owner slots below `end` changed, clears the flags and bumps the
+   * revision
+   */
+  trackRestore?: (slots: Uint8Array, end: number) => void;
   /** Decode one raw cell for guarded reads; omitted when every column is numeric */
   decode?: (key: string, raw: unknown) => unknown;
   /** Shared per-column writers used by `set` and the proxy; `null` for tag components */

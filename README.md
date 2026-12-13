@@ -415,8 +415,8 @@ column. `capture()` stores the current cells; `restore(1)` puts the latest
 capture back, and a higher age walks the ring. Restore bumps the revision of
 each component whose cells differed and marks the differing owners changed,
 so `queryRevision` and `getChanged` see it. Cells are compared bit for bit,
-and only slots below the world's `highWater` (the higher of its value at
-capture and at restore) are covered. It does not restore ownership,
+and only slots below the highest `highWater` the world has had are covered
+(rollback and `loadWorld` lower `highWater`, not that bound). It does not restore ownership,
 archetypes, or string / object columns, and it allocates only when it is
 constructed. Cells are restored by slot without generations: an entity that
 reuses a slot after the capture receives the old occupant's values.
@@ -424,7 +424,7 @@ reuses a slot after the capture receives the old occupant's values.
 Per-entity data that is not a component goes in as the third argument, a list
 of `SlotBuffer`s: `{ data, stride, entities: world.entities }`, where slot `s`
 holds `data[s * stride]` up to `data[(s + 1) * stride]`. The ring copies and
-restores it with the same `highWater` bound and marks nothing.
+restores it with the same bound and marks nothing.
 
 `dirtySlots: true` adds a sticky bit that `refresh` does not empty. `set`,
 `setData`, the proxy and `markChanged` set `isDirty`; `clearDirty` empties one

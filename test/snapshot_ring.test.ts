@@ -6,7 +6,9 @@ import {
   Component,
   entityIndex,
   field,
+  loadWorld,
   Query,
+  saveWorld,
   SnapshotRing,
   SpecError,
   World,
@@ -135,7 +137,7 @@ Deno.test("restoring a non-owner cell bumps the revision without marking it chan
   assertEquals(ids(world.components.getChanged(Health)), [], "a non-owner is never reported changed");
 });
 
-Deno.test("restore stops at the higher of the captured and current high-water marks", async () => {
+Deno.test("restore stops at the highest high-water mark the world has had", async () => {
   const world = new World({ capacity: 16, components: [Health] });
   await world.init();
   const health = world.components.getInstanceOrThrow(Health);
@@ -157,7 +159,7 @@ Deno.test("restore stops at the higher of the captured and current high-water ma
   assert(world.entities.highWater <= 9, "rollback lowered the mark");
   column[9] = 8;
   ring.restore();
-  assertEquals(column[9], 5, "the captured mark still covers the slot");
+  assertEquals(column[9], 5, "the peak still covers the slot");
 });
 
 Deno.test("restore compares and copies bits across every column width", async () => {
@@ -238,4 +240,34 @@ Deno.test("a slot buffer is restored per row up to the high-water mark", async (
   world.entities.createAt(asSlotIndex(4));
   ring.restore();
   assertEquals(data[3 * 4], 0, "a row below the current mark is restored");
+});
+
+Deno.test("restore reverts a slot that a rollback or a load dropped below the mark since the capture", async () => {
+  const world = new World({ capacity: 16, components: [Health] });
+  await world.init();
+  const health = world.components.getInstanceOrThrow(Health);
+  const column = health.storage.partitions.hp;
+  const rows = new Int32Array(16 * 2);
+  const ring = new SnapshotRing([health], 1, [{ data: rows, stride: 2, entities: world.entities }]);
+  const save = saveWorld(world);
+  ring.capture();
+
+  const write = () => {
+    world.components.add(Health, world.entities.createAt(asSlotIndex(7)), { hp: 55 });
+    rows[7 * 2] = 55;
+  };
+  const scope = new WorldRollbackScope(world);
+  write();
+  scope.restore();
+  assert(world.entities.highWater <= 7, "the rollback lowered the mark below the slot");
+  ring.restore();
+  assertEquals(column[7], 0, "the component cell is reverted");
+  assertEquals(rows[7 * 2], 0, "so is the buffer row");
+
+  write();
+  loadWorld(world, save);
+  assert(world.entities.highWater <= 7, "the load lowered it too");
+  ring.restore();
+  assertEquals(column[7], 0, "the component cell is reverted after a load");
+  assertEquals(rows[7 * 2], 0, "so is the buffer row after a load");
 });

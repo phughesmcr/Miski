@@ -108,7 +108,7 @@ export type ComponentStateLinks = {
   /** Current revision of the component. */
   readonly getRevision: () => number;
   /** Track a raw restore: mark the flagged owner slots changed, clear the flags and bump the revision once. */
-  readonly trackRestore: (slots: Uint8Array) => void;
+  readonly trackRestore: (slots: Uint8Array, end: number) => void;
   /** The owning world's view for raw restores. */
   readonly restoreHost: RestoreHost | undefined;
 };
