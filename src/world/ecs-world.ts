@@ -224,6 +224,11 @@ export class EcsWorld<
     await this.world.init();
   }
 
+  /** Initialize the underlying world synchronously; see {@link World.initSync}. */
+  initSync(): void {
+    this.world.initSync();
+  }
+
   /** Create an all-components query. */
   query(...components: DynamicComponent[]): Query {
     return new Query({ all: components });

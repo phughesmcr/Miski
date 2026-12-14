@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `world.initSync()` initializes a world with no systems before it returns, so
+  synchronous code can create entities at once after construction. It throws
+  `WorldStateError` if a system is registered, leaving the world uninitialized
+  for `init()`. `createEcsWorld` worlds have `initSync()` too.
+
 ## 1.0.0-beta.6 — 2026-12-13
 
 - `SnapshotRing` keeps a fixed number of in-place copies of the dense numeric
