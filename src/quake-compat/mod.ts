@@ -10,6 +10,9 @@
  * entity leaves its row alone, so the engine decides which fields a freed edict keeps. A reuse delay is
  * `entities.setReuseVeto`. This module has no clock.
  *
+ * A block can be created before the world is initialized. Creating entities cannot: a VM host whose load path is
+ * synchronous registers no systems and calls `world.initSync()`, then creates at once.
+ *
  * `saveWorld` and `loadWorld` do not carry the block: a load leaves its words as they were. Keep
  * {@link WordBlock.save} beside the world save and call {@link WordBlock.load} beside the load.
  *

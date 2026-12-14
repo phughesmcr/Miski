@@ -522,6 +522,32 @@ export class World {
     }
   }
 
+  /**
+   * Initialize a World that has no systems, before this call returns. There are no init hooks to wait for, so
+   * entities can be created on the next line and the World is ready. Use it where the caller is synchronous.
+   * Systems may be registered afterwards, and their `init` hooks then run as late registrations.
+   *
+   * A World that still has no systems holds nothing outside itself, so it may be dropped without `destroy()`.
+   * @throws {WorldStateError} - If a system is registered (use `init()`), or the World is already initialized
+   * or has been destroyed
+   */
+  initSync(): void {
+    if (this.#state === "error") throw this.#stateError("World has encountered an error");
+    assertWorldState("uninitialized", this.#state);
+    if (Object.keys(this.#systemManager.registry).length > 0) {
+      throw new WorldStateError("initSync() requires a world with no systems; use init()");
+    }
+    this.#state = "initialized";
+    try {
+      this.refresh();
+    } catch (error) {
+      // refresh() already moved the world into the error state
+      this.#init.resolve("error");
+      throw error;
+    }
+    this.#init.resolve("initialized");
+  }
+
   /** Rethrow the root cause if the world has entered the `error` state. */
   #throwFailure(): void {
     if (this.#state === "error" && this.#failure !== undefined) throw this.#failure.cause;

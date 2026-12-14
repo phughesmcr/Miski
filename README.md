@@ -221,6 +221,19 @@ for pending async init hooks of systems registered later. Lifecycle hooks may
 mutate entities and see `state === "initialized"`; that state alone is not a
 readiness signal. Callbacks reject during initialization or teardown.
 
+A world with no systems can be initialized synchronously. Use `initSync()`
+where the caller cannot await, such as a synchronous map load: the world is
+ready when it returns, so entities can be created on the next line. It throws
+`WorldStateError` if a system is registered. Systems registered afterwards run
+their `init` hooks as late registrations. A world that still has no systems
+holds nothing outside itself, so dropping it without `destroy()` is fine.
+
+```ts
+const world = new World({ capacity: 1024, components: [Position] });
+world.initSync();
+const entity = world.entities.createOrThrow();
+```
+
 `destroy()` closes system registration immediately, waits for any in-flight
 `init()` and pending system init hooks, then runs the destroy hook of every
 system whose init completed. Concurrent world teardown rejects; calling
