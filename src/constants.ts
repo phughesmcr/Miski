@@ -7,7 +7,7 @@ function randomString(): string {
  * @public
  * The version of the library
  */
-export const VERSION = "1.0.0-beta.6" as const;
+export const VERSION = "1.0.0-beta.7" as const;
 
 /**
  * @internal
