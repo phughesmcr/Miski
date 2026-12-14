@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-beta.7 — 2026-12-14
 
 - `world.initSync()` initializes a world with no systems before it returns, so
   synchronous code can create entities at once after construction. It throws
